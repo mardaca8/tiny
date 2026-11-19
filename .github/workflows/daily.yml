@@ -15,18 +15,18 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r benz/requirements.txt
-      # Last sent prices, so the message can show the change since the previous one.
+      # Daily cheapest prices, so the message can show the 1d / 7d / 30d change.
       - uses: actions/cache/restore@v5
         with:
-          path: benz/last_prices.json
-          key: last-prices-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: last-prices-
+          path: benz/price_history.json
+          key: price-history-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: price-history-
       - run: python benz/benz.py
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - uses: actions/cache/save@v5
-        if: hashFiles('benz/last_prices.json') != ''
+        if: hashFiles('benz/price_history.json') != ''
         with:
-          path: benz/last_prices.json
-          key: last-prices-${{ github.run_id }}-${{ github.run_attempt }}
+          path: benz/price_history.json
+          key: price-history-${{ github.run_id }}-${{ github.run_attempt }}

@@ -44,8 +44,13 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (benz fuel digest)"}
 SUPER_WEDNESDAY = "Super trečiadienis"
 
 # Seniūnija boundaries from vilnius21.lt (see build_boundaries.py); stations are placed by coordinates.
-# Cheapest price per fuel from the last sent message, to show the change in the next one.
-LAST_PRICES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "last_prices.json")
+# Cheapest price per fuel per day, to show its change over TREND_DAYS in the message.
+HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "price_history.json")
+TREND_DAYS = (1, 7, 30)
+TREND_SLACK_DAYS = 3  # if a day's run is missing, compare with the nearest earlier day within this
+HISTORY_DAYS = 40
+# Shown when today's cheapest price is the lowest over the period (longest period wins)
+LOW_MARKERS = {30: "🏆 žemiausia per 30d", 7: "🔥 žemiausia per 7d"}
 BOUNDARIES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seniunijos.json")
 OTHER_SENIUNIJA = "Kita"
 
@@ -221,7 +226,7 @@ def format_station(r, notes):
     return f'    • {line} — <a href="{maps_link(row)}">{addr or "žemėlapis"}</a>'
 
 
-def load_last_prices(path=LAST_PRICES_FILE):
+def load_history(path=HISTORY_FILE):
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -229,27 +234,68 @@ def load_last_prices(path=LAST_PRICES_FILE):
         return {}
 
 
-def save_last_prices(prices, path=LAST_PRICES_FILE):
+def save_history(history, today, prices, path=HISTORY_FILE):
+    """Record today's cheapest price per fuel (a later message the same day replaces it)."""
+    oldest = (today - timedelta(days=HISTORY_DAYS)).isoformat()
+    for fuel, price in prices.items():
+        days = history.setdefault(fuel, {})
+        days[today.isoformat()] = price
+        history[fuel] = {day: p for day, p in sorted(days.items()) if day >= oldest}
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(prices, f)
+        json.dump(history, f, indent=1)
 
 
-def price_change(current, previous):
-    """" (+3.5 ct)" / " (−1.2 ct)" / " (±0 ct)" against the last message, or "" if unknown."""
+def price_on(history, fuel, day):
+    """Cheapest price recorded on `day`, or up to TREND_SLACK_DAYS earlier if that run is missing."""
+    days = history.get(fuel) or {}
+    for back in range(TREND_SLACK_DAYS + 1):
+        price = days.get((day - timedelta(days=back)).isoformat())
+        if price is not None:
+            return price
+    return None
+
+
+def cents_change(current, previous):
+    """"+3.5 ct" / "−1.2 ct" / "±0 ct", or "" if either price is unknown."""
     if current is None or previous is None:
         return ""
     cents = round((current - previous) * 100, 1)
-    if not cents:
-        return " (±0 ct)"
-    return f" ({cents:+g} ct)".replace("-", "−")
+    return f"{cents:+g} ct".replace("-", "−") if cents else "±0 ct"
 
 
-def format_message(by_fuel, today, is_wednesday, viada_found, boundaries, notes=None, last_prices=None):
+def low_marker(history, fuel, today, current):
+    """" · 🏆 žemiausia per 30d" if no recorded day in the period was cheaper, else "".
+    Only claimed once the history reaches back over the whole period."""
+    days = history.get(fuel) or {}
+    for period, marker in sorted(LOW_MARKERS.items(), reverse=True):
+        start = today - timedelta(days=period)
+        if price_on(history, fuel, start) is None:
+            continue  # not enough history to know
+        window = [p for day, p in days.items() if start.isoformat() <= day < today.isoformat()]
+        if window and current <= min(window):
+            return f" · {marker}"
+    return ""
+
+
+def trends(history, fuel, today, current):
+    """" · 1d +0.5 ct · 7d −2.1 ct · 30d +4 ct", leaving out periods with no recorded price yet."""
+    parts = []
+    for days in TREND_DAYS:
+        change = cents_change(current, price_on(history, fuel, today - timedelta(days=days)))
+        if change:
+            parts.append(f"{days}d {change}")
+    return "".join(f" · {p}" for p in parts)
+
+
+def format_message(by_fuel, today, is_wednesday, viada_found, boundaries, notes=None, history=None):
     lines = [f"⛽ <b>Pigiausi degalai Vilniuje</b> — {today:%Y-%m-%d}"]
     if is_wednesday:
         lines.append("Viada Super trečiadieniai: " + ("įskaičiuota" if viada_found else "nerasta"))
     for fuel, results in by_fuel.items():
-        change = price_change(results[0]["final"] if results else None, (last_prices or {}).get(fuel))
+        change = ""
+        if results:
+            cheapest_now = results[0]["final"]
+            change = trends(history or {}, fuel, today, cheapest_now) + low_marker(history or {}, fuel, today, cheapest_now)
         lines.append(f"\n<b>{FUEL_LABELS.get(fuel, fuel)}</b>{change}")
         if not results:
             lines.append("Nėra duomenų")
@@ -257,7 +303,7 @@ def format_message(by_fuel, today, is_wednesday, viada_found, boundaries, notes=
         lowest = next(iter(groups), None)
         for price, by_seniunija in groups.items():
             # Groups above the cheapest show how much more they cost, e.g. "(+0.5 ct) 💶 1.650 €".
-            extra = price_change(price, lowest).strip() + " " if price != lowest else ""
+            extra = f"({cents_change(price, lowest)}) " if price != lowest else ""
             lines.append(f"\n{extra}💶 <b>{price:.3f} €</b>")
             for seniunija, stations in by_seniunija.items():
                 lines.append(f"  📍 <b>{html.escape(seniunija)}</b>")
@@ -305,9 +351,10 @@ def listen(settings, prices_file=None):
             for update in updates:
                 offset = update["update_id"] + 1
                 if is_command(update.get("message") or {}, "/topliak"):
-                    message, prices = build_message(settings, datetime.now(TZ), prices_file, load_last_prices())
+                    now, history = datetime.now(TZ), load_history()
+                    message, prices = build_message(settings, now, prices_file, history)
                     send_telegram(message)
-                    save_last_prices(prices)
+                    save_history(history, now.date(), prices)
         except requests.RequestException as e:
             print(f"warning: Telegram request failed ({e}), retrying", file=sys.stderr)
             time.sleep(5)
@@ -320,7 +367,7 @@ def load_rows(prices_file):
     return fetch_ena_prices()
 
 
-def build_message(settings, now, prices_file=None, last_prices=None):
+def build_message(settings, now, prices_file=None, history=None):
     """Return the message and {fuel: cheapest final price} to remember for next time."""
     rows = load_rows(prices_file)
     today = now.date()
@@ -335,7 +382,7 @@ def build_message(settings, now, prices_file=None, last_prices=None):
     fuels = settings.get("fuels") or ["benzinas_95"]
     by_fuel = {fuel: cheapest(rows, settings, fuel, now, viada_prices) for fuel in fuels}
     message = format_message(
-        by_fuel, today, is_wednesday, bool(viada_prices), load_boundaries(), settings.get("notes"), last_prices
+        by_fuel, today, is_wednesday, bool(viada_prices), load_boundaries(), settings.get("notes"), history
     )
     return message, {fuel: results[0]["final"] for fuel, results in by_fuel.items() if results}
 
@@ -366,13 +413,14 @@ def main():
         print("\n".join(names))
         return
 
-    message, prices = build_message(settings, now, args.prices_file, load_last_prices())
+    history = load_history()
+    message, prices = build_message(settings, now, args.prices_file, history)
 
     if args.dry_run:
         print(message)
     else:
         send_telegram(message)
-        save_last_prices(prices)
+        save_history(history, now.date(), prices)
 
 
 if __name__ == "__main__":
