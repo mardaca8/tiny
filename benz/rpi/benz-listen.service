@@ -1,0 +1,17 @@
+# Answers /topliak in the Telegram chat; install.sh fills in the folder and user.
+[Unit]
+Description=benz: Telegram /topliak listener
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@DIR@
+EnvironmentFile=/etc/benz.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@DIR@/.venv/bin/python benz.py --listen
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

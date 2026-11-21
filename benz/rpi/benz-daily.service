@@ -1,0 +1,17 @@
+# Sends the daily fuel price message. Started by benz-daily.timer; install.sh fills in the folder and user.
+[Unit]
+Description=benz: daily fuel price message
+After=network-online.target time-sync.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@DIR@
+EnvironmentFile=/etc/benz.env
+ExecStart=@DIR@/.venv/bin/python benz.py
+# Wi-Fi hiccup or a site briefly down: try again a minute later.
+Restart=on-failure
+RestartSec=60

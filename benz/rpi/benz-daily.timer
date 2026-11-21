@@ -1,0 +1,12 @@
+# Every day at 12:00 Vilnius time, summer and winter.
+[Unit]
+Description=benz: daily fuel price message at 12:00
+
+[Timer]
+OnCalendar=*-*-* 12:00:00 Europe/Vilnius
+AccuracySec=10s
+# Don't send a late message after the Pi was off at 12:00.
+Persistent=false
+
+[Install]
+WantedBy=timers.target
