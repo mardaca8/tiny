@@ -9,6 +9,7 @@ Usage:
   python benz.py --brands        # list brands seen in the configured municipalities
   python benz.py --prices-file x.json   # use a saved API response instead of the API
   python benz.py --listen        # keep running and answer /topliak in the Telegram chat
+  python benz.py --listen --daily 12:00   # same, and also send the digest every day at 12:00 Vilnius time
 """
 
 import argparse
@@ -43,10 +44,13 @@ SUPER_WEDNESDAY = "Super trečiadienis"
 
 # Seniūnija boundaries from vilnius21.lt (see build_boundaries.py); stations are placed by coordinates.
 # Cheapest price per fuel per day, to show its change over TREND_DAYS in the message.
-HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "price_history.json")
+HISTORY_FILE = os.environ.get("BENZ_HISTORY_FILE") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "price_history.json"
+)
 TREND_DAYS = (1, 7, 30)
 TREND_SLACK_DAYS = 3  # if a day's run is missing, compare with the nearest earlier day within this
 HISTORY_DAYS = 40
+DAILY_ATTEMPTS = 5  # tries for the --daily message, a minute apart
 # Shown when today's cheapest price is the lowest over the period (longest period wins)
 LOW_MARKERS = {30: "🏆 žemiausia per 30d", 7: "🔥 žemiausia per 7d"}
 BOUNDARIES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seniunijos.json")
@@ -337,23 +341,55 @@ def is_command(message, command):
     return bool(words) and words[0].split("@")[0].lower() == command
 
 
-def listen(settings, prices_file=None):
-    """Long-poll Telegram and send the digest whenever /topliak arrives."""
+def send_digest(settings, prices_file=None):
+    """Build the message, send it and remember today's prices."""
+    now, history = datetime.now(TZ), load_history()
+    message, prices = build_message(settings, now, prices_file, history)
+    send_telegram(message)
+    save_history(history, now.date(), prices)
+
+
+def next_daily(now, at):
+    """The next moment after `now` when the clock shows `at`."""
+    due = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
+    return due if due > now else due + timedelta(days=1)
+
+
+def listen(settings, prices_file=None, daily=None):
+    """Long-poll Telegram: send the digest whenever /topliak arrives, and every day at `daily` if given."""
     telegram("setMyCommands", commands=[{"command": "topliak", "description": "Pigiausi degalai dabar"}])
     print("Listening for /topliak (Ctrl+C to stop)...")
+    due, attempts = None, 0
+    if daily:
+        due = next_daily(datetime.now(TZ), daily)
+        print(f"Next daily message: {due:%Y-%m-%d %H:%M}")
     offset = None
     while True:
+        if due and datetime.now(TZ) >= due:
+            attempts += 1
+            try:
+                send_digest(settings, prices_file)
+                done = True
+            except requests.RequestException as e:
+                done = attempts >= DAILY_ATTEMPTS
+                print(f"warning: daily message failed, attempt {attempts}/{DAILY_ATTEMPTS} ({e})", file=sys.stderr)
+            if done:
+                due, attempts = next_daily(datetime.now(TZ), daily), 0
+                print(f"Next daily message: {due:%Y-%m-%d %H:%M}")
+            else:
+                due = datetime.now(TZ) + timedelta(minutes=1)
         try:
-            updates = telegram("getUpdates", offset=offset, timeout=50, allowed_updates=["message"])
+            # Wait for messages, but no longer than until the daily one is due.
+            wait = 50
+            if due:
+                wait = max(0, min(wait, int((due - datetime.now(TZ)).total_seconds()) + 1))
+            updates = telegram("getUpdates", offset=offset, timeout=wait, allowed_updates=["message"])
             for update in updates:
                 offset = update["update_id"] + 1
                 if is_command(update.get("message") or {}, "/topliak"):
-                    now, history = datetime.now(TZ), load_history()
-                    message, prices = build_message(settings, now, prices_file, history)
-                    send_telegram(message)
-                    save_history(history, now.date(), prices)
+                    send_digest(settings, prices_file)
         except requests.RequestException as e:
-            print(f"warning: Telegram request failed ({e}), retrying", file=sys.stderr)
+            print(f"warning: request failed ({e}), retrying", file=sys.stderr)
             time.sleep(5)
 
 
@@ -391,12 +427,15 @@ def main():
     p.add_argument("--brands", action="store_true")
     p.add_argument("--prices-file")
     p.add_argument("--listen", action="store_true")
+    p.add_argument("--daily", metavar="HH:MM", type=lambda v: datetime.strptime(v, "%H:%M").time())
     args = p.parse_args()
+    if args.daily and not args.listen:
+        p.error("--daily needs --listen")
 
     settings = load_settings(args.settings)
     if args.listen:
         try:
-            listen(settings, args.prices_file)
+            listen(settings, args.prices_file, args.daily)
         except KeyboardInterrupt:
             pass
         return
@@ -410,14 +449,10 @@ def main():
         print("\n".join(names))
         return
 
-    history = load_history()
-    message, prices = build_message(settings, now, args.prices_file, history)
-
     if args.dry_run:
-        print(message)
+        print(build_message(settings, now, args.prices_file, load_history())[0])
     else:
-        send_telegram(message)
-        save_history(history, now.date(), prices)
+        send_digest(settings, args.prices_file)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,19 @@
+# Start, or update after changing the code or settings.yaml:  docker compose up -d --build
+# Needs a .env file with the Telegram secrets (copy .env.example).
+services:
+  benz:
+    build: .
+    container_name: benz
+    env_file: .env
+    volumes:
+      - history:/data
+    restart: unless-stopped
+    init: true  # so the container stops at once
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+
+volumes:
+  history:
