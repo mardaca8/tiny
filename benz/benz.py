@@ -26,10 +26,8 @@ import yaml
 
 TZ = ZoneInfo("Europe/Vilnius")
 
-ENA_SITE = "https://degalukainos.ena.lt/"
-ENA_API = "https://api-degalukainos.ena.lt/api/v1/read/prices/latest"
-# Public read token embedded in the ENA site bundle; refreshed from the site on each run.
-ENA_FALLBACK_TOKEN = "1|KIyMz1NebDWVphuzh7sDy68ANnqoTTABXh1uO4xN067fec57"
+# The endpoint the ENA site itself uses; needs no token.
+ENA_API = "https://api-degalukainos.ena.lt/api/v1/public/prices/latest"
 VIADA_WEDNESDAY_URL = "https://www.viada.lt/akcija/super-treciadieniai/"
 
 FUEL_LABELS = {"benzinas_95": "95", "dyzelinas": "Dyzelinas", "snd": "LPG"}
@@ -60,28 +58,27 @@ def load_settings(path):
         return yaml.safe_load(f) or {}
 
 
-def ena_token():
-    """Find the API token in the site's JS bundle, falling back to the known one."""
-    try:
-        index = requests.get(ENA_SITE, headers=HEADERS, timeout=30).text
-        entry = re.search(r'src="\./(assets/index-[\w-]+\.js)"', index).group(1)
-        entry_js = requests.get(ENA_SITE + entry, headers=HEADERS, timeout=30).text
-        app = re.search(r'"\./(FuelPriceSiteApp-[\w-]+\.js)"', entry_js).group(1)
-        app_js = requests.get(ENA_SITE + "assets/" + app, headers=HEADERS, timeout=30).text
-        return re.search(r'token:"([^"]+)"', app_js).group(1)
-    except Exception as e:
-        print(f"warning: could not refresh ENA token ({e}), using fallback", file=sys.stderr)
-        return ENA_FALLBACK_TOKEN
-
-
 def fetch_ena_prices():
-    r = requests.get(
-        ENA_API,
-        headers={**HEADERS, "Accept": "application/json", "Authorization": f"Bearer {ena_token()}"},
-        timeout=60,
-    )
+    r = requests.get(ENA_API, headers={**HEADERS, "Accept": "application/json"}, timeout=60)
     r.raise_for_status()
-    return r.json().get("data", [])
+    return price_rows(r.json())
+
+
+def price_rows(response):
+    """Flatten the API's stations (each with a price per fuel) into one row per station and fuel."""
+    rows = []
+    for station in response.get("data", []):
+        info = {k: station.get(k) for k in ("gas_station_name", "municipality", "address", "latitude", "longitude")}
+        info["company_name"] = (station.get("company") or {}).get("name")
+        for fuel, entry in (station.get("prices") or {}).items():
+            entry = entry or {}
+            rows.append(
+                {**info, "fuel_type": fuel, "price": entry.get("price"), "submitted_at": entry.get("submitted_at")}
+            )
+    if not rows:
+        # Fail loudly rather than send an empty message if the API changes again.
+        raise requests.RequestException("ENA returned no prices; its API format may have changed")
+    return rows
 
 
 def fetch_viada_wednesday(today):
@@ -363,7 +360,7 @@ def listen(settings, prices_file=None):
 def load_rows(prices_file):
     if prices_file:
         with open(prices_file, encoding="utf-8") as f:
-            return json.load(f).get("data", [])
+            return price_rows(json.load(f))
     return fetch_ena_prices()
 
 
