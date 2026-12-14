@@ -20,6 +20,7 @@ import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
@@ -31,6 +32,10 @@ TZ = ZoneInfo("Europe/Vilnius")
 ENA_API = "https://api-degalukainos.ena.lt/api/v1/public/prices/latest"
 VIADA_WEDNESDAY_URL = "https://www.viada.lt/akcija/super-treciadieniai/"
 
+# Surfshark's Vilnius server ("connectionName" in https://api.surfshark.com/v5/server/clusters).
+# It is an HTTPS proxy on port 443.
+PROXY_HOST = "lt-vno.prod.surfshark.com:443"
+
 FUEL_LABELS = {"benzinas_95": "95", "dyzelinas": "Dyzelinas", "snd": "LPG"}
 # Viada page wording -> ENA fuel_type
 VIADA_FUELS = {
@@ -39,7 +44,15 @@ VIADA_FUELS = {
     "snd": r"Dujos[^–-]*[–-]\s*([\d,\.]+)",
 }
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (benz fuel digest)"}
+# Same headers as Chrome on Android sends.
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/159.0.0.0 Mobile Safari/537.36",
+    "sec-ch-ua": '"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
+    "sec-ch-ua-mobile": "?1",
+    "sec-ch-ua-platform": '"Android"',
+}
+ENA_HEADERS = {**HEADERS, "Referer": "https://degalukainos.ena.lt/"}
 SUPER_WEDNESDAY = "Super trečiadienis"
 
 # Seniūnija boundaries from vilnius21.lt (see build_boundaries.py); stations are placed by coordinates.
@@ -62,8 +75,17 @@ def load_settings(path):
         return yaml.safe_load(f) or {}
 
 
+def proxies():
+    """Proxy for the price sites, or None (direct) if SURFSHARK_USER / SURFSHARK_PASS are not set."""
+    user, password = os.environ.get("SURFSHARK_USER"), os.environ.get("SURFSHARK_PASS")
+    if not user or not password:
+        return None
+    url = f"https://{quote(user, safe='')}:{quote(password, safe='')}@{PROXY_HOST}"
+    return {"http": url, "https": url}
+
+
 def fetch_ena_prices():
-    r = requests.get(ENA_API, headers={**HEADERS, "Accept": "application/json"}, timeout=60)
+    r = requests.get(ENA_API, headers=ENA_HEADERS, proxies=proxies(), timeout=60)
     r.raise_for_status()
     return price_rows(r.json())
 
@@ -87,7 +109,7 @@ def price_rows(response):
 
 def fetch_viada_wednesday(today):
     """Return {fuel_type: price} if the Super trečiadieniai offer is valid today, else {}."""
-    r = requests.get(VIADA_WEDNESDAY_URL, headers=HEADERS, timeout=30)
+    r = requests.get(VIADA_WEDNESDAY_URL, headers=HEADERS, proxies=proxies(), timeout=30)
     prices = parse_viada_wednesday(r.text, today)
     if not prices:
         title = re.search(r"<title>(.*?)</title>", r.text, re.S)

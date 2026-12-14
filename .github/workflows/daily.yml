@@ -25,6 +25,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SURFSHARK_USER: ${{ secrets.SURFSHARK_USER }}
+          SURFSHARK_PASS: ${{ secrets.SURFSHARK_PASS }}
       - uses: actions/cache/save@v5
         if: hashFiles('benz/price_history.json') != ''
         with:
