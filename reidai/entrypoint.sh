@@ -8,6 +8,8 @@ if [ -z "$VNC_PASSWORD" ]; then
 fi
 
 rm -f /tmp/.X99-lock
+# Chromium's "profile in use" lock, left behind by the previous container.
+rm -f /data/profile/SingletonLock /data/profile/SingletonSocket /data/profile/SingletonCookie
 Xvfb :99 -screen 0 1280x900x24 -nolisten tcp &
 mkdir -p "$HOME/.vnc"
 x11vnc -storepasswd "$VNC_PASSWORD" "$HOME/.vnc/passwd" >/dev/null

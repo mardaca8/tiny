@@ -30,7 +30,7 @@ async () => {
   }
   await new Promise(r => setTimeout(r, 800));
   // Buttons and links under the post that are not its text.
-  const ui = /^(See more|See less|See translation|Rate this translation|View more comments|View \d+ repl(y|ies)|Žiūrėti daugiau|Rodyti mažiau|Žiūrėti vertimą|Rodyti vertimą|Ещё|Показать меньше|Показать перевод|Оценить перевод|Смотреть другие комментарии|Посмотреть \d+ ответ\S*)$/i;
+  const ui = /^(See more|See less|See translation|Rate this translation|View more comments|View \d+ repl(y|ies)|Žiūrėti daugiau|Rodyti mažiau|Žiūrėti vertimą|Rodyti vertimą|Ещё|Показать меньше|Показать перевод|Оценить перевод|Смотреть другие комментарии|Посмотреть \d+ ответ\S*|Модератор выключил комментарии.*|Administratorius išjungė komentavimą.*|.*turned off commenting for this post\.?)$/i;
   const posts = [];
   for (const item of feed.children) {
     const article = item.querySelector('[role="article"]');
