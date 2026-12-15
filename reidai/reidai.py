@@ -210,8 +210,13 @@ def bot(settings):
             updates = telegram("getUpdates", offset=offset, timeout=50, allowed_updates=["message"])
             for update in updates:
                 offset = update["update_id"] + 1
-                if is_command(update.get("message") or {}, command):
+                message = update.get("message") or {}
+                if is_command(message, command):
                     send_map(settings)
+                elif (message.get("text") or "").startswith("/"):
+                    # Helps find TELEGRAM_CHAT_ID: send any command in the chat and look at the log.
+                    chat = message.get("chat", {})
+                    print(f"ignored command from chat {chat.get('id')} ({chat.get('title') or chat.get('type')})", flush=True)
         except requests.RequestException as e:
             print(f"warning: Telegram request failed ({e}), retrying", flush=True)
             _stop.wait(5)
