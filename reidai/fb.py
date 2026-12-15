@@ -156,6 +156,8 @@ def poll(page, url):
             break  # reached posts stored last time: nothing new further down
         page.mouse.wheel(0, 2500)
         page.wait_for_timeout(1500)
+    if os.environ.get("REIDAI_DUMP"):
+        save_debug(page)  # to see what the page looked like when the posts were read
     return 0 if baseline else new
 
 
