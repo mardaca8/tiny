@@ -18,38 +18,79 @@ import store
 PROFILE_DIR = os.environ.get("REIDAI_PROFILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "profile")
 DEBUG_DIR = os.environ.get("REIDAI_DEBUG_DIR") or os.path.dirname(PROFILE_DIR)
 
-# Runs in the page: expand "See more", then return the visible posts of the group feed.
+# Runs in the page: expand "See more", then return the visible posts of the group feed:
+# [{text, url, time}], time being the post's full date as Facebook shows it on hover.
 EXTRACT_JS = r"""
 async () => {
   const feed = document.querySelector('[role="feed"]');
   if (!feed) return null;
-  const more = /^(See more|Žiūrėti daugiau|Rodyti daugiau|Ещё|Показать больше)$/i;
+  const more = /^(See more|Žiūrėti daugiau|Rodyti daugiau|Daugiau|Ещё|Показать больше)$/i;
   for (const b of feed.querySelectorAll('div[role="button"]')) {
     if (more.test(b.innerText.trim())) { try { b.click(); } catch (e) {} }
   }
   await new Promise(r => setTimeout(r, 800));
+  // Buttons and links under the post that are not its text.
+  const ui = /^(See more|See less|See translation|Rate this translation|View more comments|View \d+ repl(y|ies)|Žiūrėti daugiau|Rodyti mažiau|Žiūrėti vertimą|Rodyti vertimą|Ещё|Показать меньше|Показать перевод|Оценить перевод|Смотреть другие комментарии|Посмотреть \d+ ответ\S*)$/i;
   const posts = [];
   for (const item of feed.children) {
-    // The post body; Facebook has used both attributes over the years.
-    const body = item.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
-    let text = body ? body.innerText : '';
-    if (!text) {
-      // Fallback: the longest block of auto-direction text that is not a comment.
-      const blocks = [...item.querySelectorAll('div[dir="auto"]')]
-        .filter(d => !d.closest('[role="article"] [role="article"]'))
-        .map(d => d.innerText.trim());
-      text = blocks.sort((a, b) => b.length - a.length)[0] || '';
+    const article = item.querySelector('[role="article"]');
+    if (!article) continue;
+    const lines = [];
+    for (const el of article.querySelectorAll('[dir="auto"]')) {
+      if (el.querySelector('[dir="auto"]')) continue;  // only the innermost blocks
+      if (el.closest('[role="article"]') !== article) continue;  // a comment
+      if (el.closest('a, h2, h3, h4, [role="button"], form, [contenteditable]')) continue;  // author, buttons, comment box
+      const t = el.innerText.trim();
+      if (t && !ui.test(t)) lines.push(t);
     }
-    let url = '';
-    for (const a of item.querySelectorAll('a[href]')) {
-      const h = a.href;
-      if (/\/(posts|permalink)\/\d+|multi_permalinks=\d+|story_fbid=\d+/.test(h)) { url = h; break; }
+    let url = '', time = '';
+    for (const a of article.querySelectorAll('a[href]')) {
+      if (a.closest('[role="article"]') !== article) continue;
+      if (!/\/(posts|permalink)\/\d+|multi_permalinks=\d+|story_fbid=\d+/.test(a.href) || /comment_id=/.test(a.href)) continue;
+      url = a.href;
+      const tip = document.getElementById(a.getAttribute('aria-describedby') || '');
+      if (tip) time = tip.innerText.trim();
+      break;
     }
-    if (text.trim()) posts.push({text: text.trim(), url});
+    const text = lines.join('\n').replace(/\s*(…|\.\.\.)?\s*(Ещё|See more|Žiūrėti daugiau)$/i, '');
+    if (text && url) posts.push({text, url, time});
   }
   return posts;
 }
 """
+
+# Month names in the date Facebook shows, by the start of the word (Russian, Lithuanian, English).
+MONTHS = [
+    ("январ", "saus", "jan"), ("феврал", "vasar", "feb"), ("март", "kov", "mar"), ("апрел", "baland", "apr"),
+    ("май", "мая", "geguž", "may"), ("июн", "biržel", "jun"), ("июл", "liep", "jul"), ("август", "rugpj", "aug"),
+    ("сентябр", "rugsėj", "sep"), ("октябр", "spal", "oct"), ("ноябр", "lapkr", "nov"), ("декабр", "gruod", "dec"),
+]
+
+
+def parse_time(text):
+    """Unix time of "Воскресенье, 13 декабрь 2026 г. в 22:02" / "Sunday, December 13, 2026 at 10:02 PM" /
+    "2026 m. gruodžio 13 d. 22:02" (Vilnius time), or None."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    low = text.lower()
+    year = re.search(r"\b(20\d\d)\b", low)
+    clock = re.search(r"(\d{1,2}):(\d{2})\s*([ap]\.?m\.?)?", low)
+    words = re.findall(r"[^\W\d_]+", low)
+    month = next((i + 1 for w in words for i, names in enumerate(MONTHS) if w.startswith(names)), None)
+    rest = re.sub(r"\b20\d\d\b|\d{1,2}:\d{2}", " ", low)
+    day = re.search(r"\b(\d{1,2})\b", rest)
+    if not (year and clock and month and day):
+        return None
+    hour, minute = int(clock.group(1)), int(clock.group(2))
+    if clock.group(3):
+        hour = hour % 12 + (12 if clock.group(3).startswith("p") else 0)
+    try:
+        when = datetime(int(year.group(1)), month, int(day.group(1)), hour, minute, tzinfo=ZoneInfo("Europe/Vilnius"))
+    except ValueError:
+        return None
+    return when.timestamp()
+
 
 POST_ID_RE = re.compile(r"/(?:posts|permalink)/(\d+)|multi_permalinks=(\d+)|story_fbid=(\d+)")
 
@@ -127,6 +168,7 @@ class FeedMissing(Exception):
 
 def poll(page, url):
     """Reload the group and store unseen posts. Returns how many were new."""
+    group = "/groups/" + re.search(r"/groups/([^/?#]+)", url).group(1) + "/"
     if page.url.split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
         page.reload(wait_until="domcontentloaded")
     else:
@@ -136,8 +178,6 @@ def poll(page, url):
     except PlaywrightError:
         raise FeedMissing()
     page.wait_for_timeout(2500)
-    # On the very first run the posts already in the group are old news: remember them, skip them.
-    baseline = store.post_count() == 0
     seen, new = set(), 0
     # A few screens down catches everything posted since the last poll.
     for _ in range(4):
@@ -148,7 +188,9 @@ def poll(page, url):
             if pid in seen:
                 continue
             seen.add(pid)
-            if store.add_post(pid, clean_url(post["url"]), post["text"], processed=baseline):
+            if group not in post["url"]:
+                continue  # a suggested post from another group
+            if store.add_post(pid, clean_url(post["url"]), post["text"], parse_time(post["time"])):
                 new += 1
             else:
                 known += 1
@@ -158,7 +200,7 @@ def poll(page, url):
         page.wait_for_timeout(1500)
     if os.environ.get("REIDAI_DUMP"):
         save_debug(page)  # to see what the page looked like when the posts were read
-    return 0 if baseline else new
+    return new
 
 
 def save_debug(page):

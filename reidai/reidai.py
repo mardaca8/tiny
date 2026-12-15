@@ -183,6 +183,9 @@ def worker(settings):
     while not _stop.is_set():
         try:
             for post in store.unprocessed_posts():
+                if post["seen_at"] < time.time() - settings.get("window_hours", 12) * 3600:
+                    store.skip_post(post["id"])  # older than the map shows: not worth the model's time
+                    continue
                 reports = process(post, settings)
                 print(f"post {post['id']}: {[(r['kind'], r['place'], r.get('lat')) for r in reports]}", flush=True)
             store.prune(48)

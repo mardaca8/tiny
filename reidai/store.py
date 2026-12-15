@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS posts (
     id TEXT PRIMARY KEY,          -- Facebook post id, or a hash of the text if no link was found
     url TEXT,
     text TEXT NOT NULL,
-    seen_at REAL NOT NULL,        -- when the scraper first saw it (unix time); close to the post time
+    seen_at REAL NOT NULL,        -- when it was posted (unix time), or when the scraper first saw it
     processed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS reports (
@@ -43,18 +43,21 @@ def db():
     return conn
 
 
-def add_post(post_id, url, text, processed=False):
-    """Store a post; True if it is new. processed=True stores it without reading it."""
+def add_post(post_id, url, text, posted_at=None):
+    """Store a post; True if it is new. posted_at: when it was posted, if known; else now."""
+    now = time.time()
     with db() as c:
         cur = c.execute(
-            "INSERT OR IGNORE INTO posts (id, url, text, seen_at, processed) VALUES (?, ?, ?, ?, ?)",
-            (post_id, url, text, time.time(), int(processed)),
+            "INSERT OR IGNORE INTO posts (id, url, text, seen_at) VALUES (?, ?, ?, ?)",
+            (post_id, url, text, min(posted_at or now, now)),
         )
         return cur.rowcount == 1
 
 
-def post_count():
-    return db().execute("SELECT COUNT(*) FROM posts").fetchone()[0]
+def skip_post(post_id):
+    """Mark a post read without reading it (too old to matter)."""
+    with db() as c:
+        c.execute("UPDATE posts SET processed = 1 WHERE id = ?", (post_id,))
 
 
 def unprocessed_posts():
