@@ -212,6 +212,7 @@ def bot(settings):
                 offset = update["update_id"] + 1
                 message = update.get("message") or {}
                 if is_command(message, command):
+                    print(f"/{command} from {message.get('from', {}).get('id')}: sending the map", flush=True)
                     send_map(settings)
                 elif (message.get("text") or "").startswith("/"):
                     # Helps find TELEGRAM_CHAT_ID: send any command in the chat and look at the log.
