@@ -346,12 +346,17 @@ def telegram(method, **params):
 
 
 def send_telegram(text):
+    params = {}
+    # Optional: post into one forum topic of the group instead of its General topic.
+    if os.environ.get("TELEGRAM_THREAD_ID"):
+        params["message_thread_id"] = int(os.environ["TELEGRAM_THREAD_ID"])
     telegram(
         "sendMessage",
         chat_id=os.environ["TELEGRAM_CHAT_ID"],
         text=text,
         parse_mode="HTML",
         disable_web_page_preview=True,
+        **params,
     )
 
 

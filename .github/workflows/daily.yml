@@ -25,6 +25,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
           SURFSHARK_USER: ${{ secrets.SURFSHARK_USER }}
           SURFSHARK_PASS: ${{ secrets.SURFSHARK_PASS }}
       - uses: actions/cache/save@v5
