@@ -1,0 +1,17 @@
+# The Facebook group to watch (its address in the browser).
+group_url: https://www.facebook.com/groups/REPLACE_WITH_GROUP_ID
+
+# How often to reload the group, in minutes (±25% at random).
+poll_minutes: 4
+
+# Reports older than this are left off the map.
+window_hours: 12
+
+# A post saying "it's gone" clears reports within this many metres of its place.
+gone_radius_m: 400
+
+# Reports closer together than this are one point on the map.
+merge_m: 150
+
+# Telegram command that sends the map.
+command: reidai

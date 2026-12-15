@@ -1,0 +1,5 @@
+*
+!*.py
+!settings.yaml
+!entrypoint.sh
+!requirements.txt

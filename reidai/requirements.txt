@@ -1,0 +1,5 @@
+requests>=2.31
+PyYAML>=6.0
+Pillow>=10.1
+playwright>=1.48
+osmium>=4.0
