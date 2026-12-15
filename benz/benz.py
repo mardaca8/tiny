@@ -1,13 +1,14 @@
 """Daily Telegram digest of the cheapest fuel stations in Vilnius.
 
-Prices come from degalukainos.ena.lt (LEA). On Wednesdays, Viada stations use the
+Prices come from degalukainos.ena.lt (LEA) and kurohudas.lt (crowdsourced). Where both
+have the same station, the fresher price wins. On Wednesdays, Viada stations use the
 "Super trečiadieniai" prices from viada.lt instead of the configured discount.
 
 Usage:
   python benz.py                 # fetch, compute, send to Telegram
   python benz.py --dry-run       # print the message instead of sending
   python benz.py --brands        # list brands seen in the configured municipalities
-  python benz.py --prices-file x.json   # use a saved API response instead of the API
+  python benz.py --prices-file x.json   # use a saved ENA API response instead of both APIs
   python benz.py --listen        # keep running and answer /topliak in the Telegram chat
   python benz.py --listen --daily 12:00   # same, and also send the digest every day at 12:00 Vilnius time
 """
@@ -18,7 +19,9 @@ import json
 import os
 import re
 import sys
+import math
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -30,6 +33,13 @@ TZ = ZoneInfo("Europe/Vilnius")
 
 # The endpoint the ENA site itself uses; needs no token.
 ENA_API = "https://api-degalukainos.ena.lt/api/v1/public/prices/latest"
+# The endpoint kurohudas.lt's own map uses; needs no login. Its prices are entered by users.
+KUROHUDAS_API = "https://api.kurohudas.lt/api/v1/fuel_stations"
+KUROHUDAS = "kurohudas"
+# ENA fuel_type -> kurohudas fuel_type
+KUROHUDAS_FUELS = {"benzinas_95": "a95", "dyzelinas": "d", "snd": "lpg"}
+# The two sources place the same station 0–35 m apart; the next station is hundreds of metres away.
+SAME_STATION_METRES = 150
 VIADA_WEDNESDAY_URL = "https://www.viada.lt/akcija/super-treciadieniai/"
 
 # Surfshark's Vilnius server ("connectionName" in https://api.surfshark.com/v5/server/clusters).
@@ -107,6 +117,100 @@ def price_rows(response):
     return rows
 
 
+def fetch_kurohudas_prices(fuels, boundaries):
+    """Rows like price_rows' for the stations inside Vilnius' seniūnijos, one request per fuel."""
+    points = [p for polygon in boundaries.values() for p in polygon]
+    lats, lons = [p[0] for p in points], [p[1] for p in points]
+    rows = []
+    for fuel in fuels:
+        if fuel not in KUROHUDAS_FUELS:
+            continue
+        r = requests.get(
+            KUROHUDAS_API,
+            params={
+                "fuel_type": KUROHUDAS_FUELS[fuel],
+                "providers": "",
+                "services": "",
+                "price_to": 5,
+                "max_age": 0,
+                "bounds": f"{min(lats)},{min(lons)},{max(lats)},{max(lons)}",
+                "currency": "EUR",
+            },
+            headers={**HEADERS, "Accept": "application/json", "Referer": "https://www.kurohudas.lt/"},
+            proxies=proxies(),
+            timeout=60,
+        )
+        r.raise_for_status()
+        rows += kurohudas_rows(r.json(), fuel, boundaries)
+    if not rows:
+        raise requests.RequestException("kurohudas returned no prices; its API format may have changed")
+    return rows
+
+
+def kurohudas_rows(response, fuel, boundaries):
+    """One row per station with its latest `fuel` price. Each station lists older prices too."""
+    code = KUROHUDAS_FUELS[fuel]
+    rows = []
+    for station in response.get("data", []):
+        entries = [e for e in station.get("current_fuel_price_entries") or [] if e.get("fuel_type") == code]
+        if not entries:
+            continue
+        latest = max(entries, key=lambda e: e.get("created_at") or "")
+        row = {
+            "gas_station_name": station.get("name"),
+            "company_name": station.get("provider_title"),
+            "address": station.get("address"),
+            "latitude": station.get("lat"),
+            "longitude": station.get("lng"),
+            "fuel_type": fuel,
+            "price": latest.get("price"),
+            "submitted_at": latest.get("created_at"),
+            "source": KUROHUDAS,
+        }
+        # Its addresses name no municipality; the bounds box also takes in the district around the city.
+        row["municipality"] = "Vilniaus m. sav." if seniunija_of(row, boundaries) else ""
+        rows.append(row)
+    return rows
+
+
+def submitted_time(row):
+    """When the price was reported, as an aware datetime, or None."""
+    try:
+        submitted = datetime.fromisoformat(row["submitted_at"].replace("Z", "+00:00"))
+    except (KeyError, ValueError, AttributeError):
+        return None
+    return submitted if submitted.tzinfo else submitted.replace(tzinfo=TZ)
+
+
+def metres_apart(a, b):
+    try:
+        lat1, lon1, lat2, lon2 = (float(x) for x in (a["latitude"], a["longitude"], b["latitude"], b["longitude"]))
+    except (KeyError, TypeError, ValueError):
+        return math.inf
+    return math.hypot(lat1 - lat2, (lon1 - lon2) * math.cos(math.radians(lat1))) * 111_195
+
+
+def merge_sources(ena_rows, other_rows):
+    """ENA rows, with a station's price taken from `other_rows` where that one is fresher, plus the
+    stations only `other_rows` has. A station is the same if it is within SAME_STATION_METRES."""
+    rows = list(ena_rows)
+    for other in other_rows:
+        same = [
+            (metres_apart(row, other), i)
+            for i, row in enumerate(rows)
+            if row.get("fuel_type") == other["fuel_type"] and row.get("source") != other["source"]
+        ]
+        dist, i = min(same, default=(math.inf, None))
+        if dist > SAME_STATION_METRES:
+            rows.append(other)
+            continue
+        old, new = submitted_time(rows[i]), submitted_time(other)
+        if new and (old is None or new > old):
+            # Keep ENA's name and address so the station reads the same whichever price wins.
+            rows[i] = {**rows[i], "price": other["price"], "submitted_at": other["submitted_at"], "source": other["source"]}
+    return rows
+
+
 def fetch_viada_wednesday(today):
     """Return {fuel_type: price} if the Super trečiadieniai offer is valid today, else {}."""
     r = requests.get(VIADA_WEDNESDAY_URL, headers=HEADERS, proxies=proxies(), timeout=30)
@@ -136,11 +240,16 @@ def parse_viada_wednesday(page, today):
     return prices
 
 
+def fold(text):
+    """Lower case without diacritics: kurohudas writes "Alausa" where ENA writes "Alauša"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
 def brand_of(row, discounts):
-    """Match a row to a configured brand by case-insensitive substring."""
-    haystack = f"{row.get('company_name') or ''} {row.get('gas_station_name') or ''}".lower()
+    """Match a row to a configured brand by case- and accent-insensitive substring."""
+    haystack = fold(f"{row.get('company_name') or ''} {row.get('gas_station_name') or ''}")
     for brand in discounts:
-        if brand.lower() in haystack:
+        if fold(brand) in haystack:
             return brand
     return None
 
@@ -174,13 +283,8 @@ def in_municipalities(row, municipalities):
 
 
 def is_fresh(row, now, max_age_hours):
-    try:
-        submitted = datetime.fromisoformat(row["submitted_at"].replace("Z", "+00:00"))
-    except (KeyError, ValueError, AttributeError):
-        return True
-    if submitted.tzinfo is None:
-        submitted = submitted.replace(tzinfo=TZ)
-    return now - submitted <= timedelta(hours=max_age_hours)
+    submitted = submitted_time(row)
+    return submitted is None or now - submitted <= timedelta(hours=max_age_hours)
 
 
 def cheapest(rows, settings, fuel, now, viada_prices):
@@ -246,6 +350,8 @@ def format_station(r, notes):
     note = str((notes or {}).get(r["brand"]) or "").strip()
     if note:
         line += f" · {html.escape(note)}"
+    if row.get("source") == KUROHUDAS:
+        line += " · kurohudas"  # entered by a user, not reported by the station
     return f'    • {line} — <a href="{maps_link(row)}">{addr or "žemėlapis"}</a>'
 
 
@@ -420,16 +526,30 @@ def listen(settings, prices_file=None, daily=None):
             time.sleep(5)
 
 
-def load_rows(prices_file):
+def load_rows(prices_file, fuels):
+    """Rows from both sources. One failing is a warning; both failing raises."""
     if prices_file:
         with open(prices_file, encoding="utf-8") as f:
             return price_rows(json.load(f))
-    return fetch_ena_prices()
+    ena, other, errors = [], [], []
+    try:
+        ena = fetch_ena_prices()
+    except requests.RequestException as e:
+        errors.append(e)
+        print(f"warning: ENA failed ({e})", file=sys.stderr)
+    try:
+        other = fetch_kurohudas_prices(fuels, load_boundaries())
+    except (requests.RequestException, ValueError) as e:
+        errors.append(e)
+        print(f"warning: kurohudas failed ({e})", file=sys.stderr)
+    if len(errors) == 2:
+        raise requests.RequestException(f"no price source worked: {errors[0]}; {errors[1]}")
+    return merge_sources(ena, other)
 
 
 def build_message(settings, now, prices_file=None, history=None):
     """Return the message and {fuel: cheapest final price} to remember for next time."""
-    rows = load_rows(prices_file)
+    rows = load_rows(prices_file, settings.get("fuels") or ["benzinas_95"])
     today = now.date()
     is_wednesday = today.weekday() == 2
     viada_prices = {}
@@ -471,7 +591,7 @@ def main():
 
     if args.brands:
         municipalities = settings.get("municipalities") or ["Vilniaus m"]
-        rows = load_rows(args.prices_file)
+        rows = load_rows(args.prices_file, settings.get("fuels") or ["benzinas_95"])
         names = sorted({r.get("company_name") or "?" for r in rows if in_municipalities(r, municipalities)})
         print("\n".join(names))
         return
