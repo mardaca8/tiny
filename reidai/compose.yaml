@@ -1,19 +1,19 @@
 # Start, or update after changing the code or settings.yaml:  docker compose up -d --build
 # Needs a .env file (copy .env.example). Then log in to Facebook once at http://<this machine>:6080/vnc.html
+#
+# Uses the Ollama already running on the host (localhost:11434). Without one, start the bundled
+# Ollama too:  docker compose --profile ollama up -d --build
 services:
   reidai:
     build: .
     container_name: reidai
     env_file: .env
-    environment:
-      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-    ports:
-      - "6080:6080"  # noVNC: the browser window, password VNC_PASSWORD
+    # The host's network: reaches the host's Ollama on localhost, and serves noVNC on port 6080
+    # (password VNC_PASSWORD).
+    network_mode: host
     volumes:
       - data:/data
     shm_size: 1gb  # Chromium needs more shared memory than Docker's default 64 MB
-    depends_on:
-      - ollama
     restart: unless-stopped
     init: true
     logging:
@@ -22,11 +22,12 @@ services:
         max-size: 5m
         max-file: "3"
 
-  # If Ollama already runs on the host, delete this service and the depends_on above, and set
-  # OLLAMA_URL=http://host.docker.internal:11434 in .env (plus extra_hosts: host.docker.internal:host-gateway).
   ollama:
     image: ollama/ollama
     container_name: ollama
+    profiles: [ollama]
+    ports:
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama:/root/.ollama
     restart: unless-stopped
