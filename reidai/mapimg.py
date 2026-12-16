@@ -1,4 +1,5 @@
-"""Draw the reports on an OpenStreetMap picture: numbered circles, colour by kind, faded with age."""
+"""Draw the reports on an OpenStreetMap picture: numbered circles, colour by kind, faded with age;
+reports with a line (an unmarked car seen on a street) also get that street drawn."""
 
 import io
 import math
@@ -14,7 +15,8 @@ TILE_MAX_AGE = 14 * 86400  # OSM's tile policy asks clients to cache tiles
 UA = {"User-Agent": "reidai-map/1.0 (personal Telegram bot)"}
 SIZE = 1280
 TILE = 256
-COLORS = {"radar": (230, 120, 0), "police": (25, 80, 220), "other": (120, 120, 120)}
+COLORS = {"trikojis": (230, 120, 0), "reidas": (25, 80, 220), "nezymetas": (150, 40, 200)}
+GREY = (120, 120, 120)
 FONT_FILES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -63,9 +65,10 @@ def tile(z, x, y):
 
 
 def render(markers, center=None, size=SIZE):
-    """markers: [{lat, lon, kind, label, age_h, exact}]. Returns PNG bytes.
-    With no markers, shows `center` (lat, lon) at city zoom."""
+    """markers: [{lat, lon, kind, label, age_h, exact, line}]; line: polylines [[(lat, lon), ...]] or None.
+    Returns PNG bytes. With no markers, shows `center` (lat, lon) at city zoom."""
     points = [(m["lat"], m["lon"]) for m in markers] or [center]
+    points += [tuple(p) for m in markers for run in (m.get("line") or []) for p in run]
     zoom = fit_zoom(points, size, pad=90) if len(points) > 1 else 14 if markers else 12
     xs, ys = zip(*(world_px(lat, lon, zoom) for lat, lon in points))
     left = (max(xs) + min(xs)) / 2 - size / 2
@@ -80,13 +83,27 @@ def render(markers, center=None, size=SIZE):
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     label_font = font(22)
-    # Oldest first, so the newest are drawn on top.
-    for m in sorted(markers, key=lambda m: -m["age_h"]):
-        x, y = world_px(m["lat"], m["lon"], zoom)
-        x, y = x - left, y - top
-        alpha = int(255 - min(m["age_h"], 12) / 12 * 140)  # fades to ~45% over 12 hours
-        color = (*COLORS.get(m["kind"], COLORS["other"]), alpha)
-        if not m.get("exact"):
+    order = sorted(markers, key=lambda m: -m["age_h"])  # oldest first, so the newest are drawn on top
+
+    def px(lat, lon):
+        x, y = world_px(lat, lon, zoom)
+        return x - left, y - top
+
+    def alpha_of(m):
+        return int(255 - min(m["age_h"], 12) / 12 * 140)  # fades to ~45% over 12 hours
+
+    # Lines under all the circles, so no number is hidden by a street.
+    # White edges first, then the colour, so the pieces of one street join without gaps.
+    for width, white in ((14, True), (8, False)):
+        for m in order:
+            color = (255, 255, 255) if white else COLORS.get(m["kind"], GREY)
+            for run in m.get("line") or []:
+                draw.line([px(lat, lon) for lat, lon in run], fill=(*color, alpha_of(m)), width=width, joint="curve")
+    for m in order:
+        x, y = px(m["lat"], m["lon"])
+        alpha = alpha_of(m)
+        color = (*COLORS.get(m["kind"], GREY), alpha)
+        if not m.get("exact") and not m.get("line"):
             # Only the street is known: a wide pale ring says "somewhere around here".
             draw.ellipse((x - 60, y - 60, x + 60, y + 60), fill=(*color[:3], 40), outline=(*color[:3], 120), width=3)
         r = 20

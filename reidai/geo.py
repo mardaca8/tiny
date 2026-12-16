@@ -150,6 +150,24 @@ def street_middle(street):
     return tuple(min(points, key=lambda p: distance_m(lat, lon, p[0], p[1])))
 
 
+def street_line(street, near, radius_m):
+    """The parts of the street within radius_m of `near` (lat, lon), as polylines [[(lat, lon), ...]].
+    Empty if the street is not in the index."""
+    lines = []
+    for way in street_ways(street):
+        run = []
+        for p in way:
+            if distance_m(near[0], near[1], p[0], p[1]) <= radius_m:
+                run.append((round(p[0], 5), round(p[1], 5)))
+            else:
+                if len(run) > 1:
+                    lines.append(run)
+                run = []
+        if len(run) > 1:
+            lines.append(run)
+    return lines
+
+
 def unique_place(landmark):
     """The landmark's location if every place of exactly that name is within 400 m of the first, else None."""
     needle = landmark.lower()

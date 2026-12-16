@@ -1,4 +1,5 @@
-"""Map of speed cameras and police checks reported in a Facebook group, sent to Telegram on request.
+"""Map of speed cameras, police checks and unmarked police cars reported in a Facebook group,
+sent to Telegram on request.
 
 Three threads:
   scraper  reloads the group in Chromium every few minutes and stores new posts (fb.py)
@@ -14,6 +15,7 @@ Usage:
 
 import argparse
 import html
+import json
 import os
 import sys
 import threading
@@ -32,8 +34,10 @@ import store
 
 TZ = ZoneInfo("Europe/Vilnius")
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.yaml")
-ICONS = {"radar": "📷", "police": "🚓", "other": "⚠️"}
-KIND_NAMES = {"radar": "greičio matuoklis", "police": "policija", "other": "kita"}
+ICONS = {"trikojis": "📷", "reidas": "🚓", "nezymetas": "🕵️"}
+LEGEND = "📷 trikojis · 🚓 reidas · 🕵️ nežymėtas (linija)"
+# How much of the street a nezymetas report draws: around a known spot, or around the street's middle.
+LINE_NEAR_M, LINE_STREET_M = 800, 3000
 VILNIUS = (54.6872, 25.2797)
 _stop = threading.Event()
 
@@ -105,7 +109,8 @@ def merge(rows, merge_m):
                 p["exact"] = p["exact"] or r["exact"]
                 break
         else:
-            points.append({"kind": r["kind"], "lat": r["lat"], "lon": r["lon"], "exact": r["exact"], "rows": [r]})
+            points.append({"kind": r["kind"], "lat": r["lat"], "lon": r["lon"], "exact": r["exact"], "rows": [r],
+                           "line": json.loads(r["line"]) if r["line"] else None})
     return points
 
 
@@ -114,6 +119,10 @@ def ago(ts):
     if minutes < 60:
         return f"prieš {minutes} min"
     return f"prieš {minutes // 60} val {minutes % 60:02d} min"
+
+
+def post_link(url):
+    return f' · <a href="{html.escape(url)}">įrašas</a>' if url else ""
 
 
 def build_map(settings):
@@ -125,18 +134,17 @@ def build_map(settings):
     for i, p in enumerate(points, 1):
         latest = p["rows"][0]
         markers.append({"lat": p["lat"], "lon": p["lon"], "kind": p["kind"], "label": i, "exact": p["exact"],
-                        "age_h": (time.time() - latest["seen_at"]) / 3600})
-        place = html.escape(latest["place"]) + ("" if p["exact"] else " <i>(apytiksliai)</i>")
+                        "age_h": (time.time() - latest["seen_at"]) / 3600, "line": p["line"]})
+        approx = "" if p["exact"] or p["line"] else " <i>(apytiksliai)</i>"
+        place = html.escape(latest["place"]) + approx
         count = f" ×{len(p['rows'])}" if len(p["rows"]) > 1 else ""
-        link = f' <a href="{html.escape(latest["url"])}">↗</a>' if latest["url"] else ""
-        lines.append(f"<b>{i}.</b> {ICONS.get(p['kind'], '⚠️')} {place} — {ago(latest['seen_at'])}{count}{link}")
+        lines.append(f"<b>{i}.</b> {ICONS[p['kind']]} {place} — {ago(latest['seen_at'])}{count}{post_link(latest['url'])}")
     unplaced = store.unplaced_reports(hours)
     for r in unplaced[:10]:
-        link = f' <a href="{html.escape(r["url"])}">↗</a>' if r["url"] else ""
-        lines.append(f"❔ {ICONS.get(r['kind'], '⚠️')} {html.escape(r['place'])} — {ago(r['seen_at'])} (ne žemėlapyje){link}")
+        lines.append(f"❔ {ICONS[r['kind']]} {html.escape(r['place'])} — {ago(r['seen_at'])} (ne žemėlapyje){post_link(r['url'])}")
 
     now = datetime.now(TZ)
-    head = f"🗺 <b>Radarai ir reidai</b> per {hours} val. — {now:%H:%M}"
+    head = f"🗺 <b>Reidai</b> per {hours} val. — {now:%H:%M}\n{LEGEND}"
     if not lines:
         head += "\nPranešimų nėra."
     png = mapimg.render(markers, center=VILNIUS)
@@ -171,6 +179,8 @@ def process(post, settings):
         r = {"kind": rep["kind"], "place": geo.place_name(rep)}
         if point:
             r.update(lat=point[0], lon=point[1], exact=point[2])
+            if rep["kind"] == "nezymetas" and rep["street"]:
+                r["line"] = geo.street_line(rep["street"], point[:2], LINE_NEAR_M if point[2] else LINE_STREET_M)
             if rep["kind"] == "gone":
                 n = store.clear_near(point[0], point[1], settings.get("gone_radius_m", 400), post["seen_at"])
                 print(f"  gone at {r['place']}: cleared {n} report(s)", flush=True)
@@ -187,7 +197,7 @@ def worker(settings):
                     store.skip_post(post["id"])  # older than the map shows: not worth the model's time
                     continue
                 reports = process(post, settings)
-                print(f"post {post['id']}: {[(r['kind'], r['place'], r.get('lat')) for r in reports]}", flush=True)
+                print(f"post {post['id']}: {[(r['kind'], r['place'], r.get('lat'), len(r.get('line') or [])) for r in reports]}", flush=True)
             store.prune(48)
         except requests.RequestException as e:
             print(f"warning: worker request failed ({e}), retrying", flush=True)
@@ -203,7 +213,7 @@ def worker(settings):
 def bot(settings):
     command = settings.get("command", "reidai")
     try:
-        telegram("setMyCommands", commands=[{"command": command, "description": "Radarų ir reidų žemėlapis"}])
+        telegram("setMyCommands", commands=[{"command": command, "description": "Trikojų, reidų ir nežymėtų žemėlapis"}])
     except requests.RequestException as e:
         print(f"warning: setMyCommands failed ({e})", flush=True)
     print(f"Listening for /{command}...", flush=True)

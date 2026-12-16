@@ -1,5 +1,6 @@
 """SQLite storage: posts seen in the group, reports extracted from them, geocoding cache."""
 
+import json
 import os
 import sqlite3
 import threading
@@ -18,12 +19,13 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY,
     post_id TEXT NOT NULL REFERENCES posts(id),
-    kind TEXT NOT NULL,           -- radar | police | gone | other
+    kind TEXT NOT NULL,           -- trikojis | reidas | nezymetas | gone
     place TEXT NOT NULL,          -- human-readable place, e.g. "Ukmergės g. / Žalgirio g."
     lat REAL, lon REAL,           -- NULL if it could not be geocoded
     exact INTEGER NOT NULL DEFAULT 0,  -- 1 = intersection or landmark, 0 = somewhere on a street
     seen_at REAL NOT NULL,
-    cleared_at REAL               -- set when a later post says it is gone
+    cleared_at REAL,              -- set when a later post says it is gone
+    line TEXT                     -- nezymetas: JSON polylines of the street it was seen on
 );
 CREATE TABLE IF NOT EXISTS geocache (query TEXT PRIMARY KEY, lat REAL, lon REAL, exact INTEGER, at REAL);
 """
@@ -39,8 +41,18 @@ def db():
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        migrate(conn)
         _local.conn = conn
     return conn
+
+
+def migrate(conn):
+    """Bring a database from an older version up to date."""
+    if "line" not in {r["name"] for r in conn.execute("PRAGMA table_info(reports)")}:
+        conn.execute("ALTER TABLE reports ADD COLUMN line TEXT")
+    with conn:
+        conn.execute("UPDATE reports SET kind = 'trikojis' WHERE kind = 'radar'")
+        conn.execute("UPDATE reports SET kind = 'reidas' WHERE kind = 'police'")
 
 
 def add_post(post_id, url, text, posted_at=None):
@@ -65,12 +77,13 @@ def unprocessed_posts():
 
 
 def save_reports(post, reports):
-    """reports: [{kind, place, lat, lon, exact}]. Marks the post processed."""
+    """reports: [{kind, place, lat, lon, exact, line}]. Marks the post processed."""
     with db() as c:
         for r in reports:
             c.execute(
-                "INSERT INTO reports (post_id, kind, place, lat, lon, exact, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (post["id"], r["kind"], r["place"], r.get("lat"), r.get("lon"), int(r.get("exact", 0)), post["seen_at"]),
+                "INSERT INTO reports (post_id, kind, place, lat, lon, exact, seen_at, line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (post["id"], r["kind"], r["place"], r.get("lat"), r.get("lon"), int(r.get("exact", 0)), post["seen_at"],
+                 json.dumps(r["line"]) if r.get("line") else None),
             )
         c.execute("UPDATE posts SET processed = 1 WHERE id = ?", (post["id"],))
 
@@ -93,7 +106,7 @@ def active_reports(hours):
     """Reports from the last `hours`, not cleared, with coordinates, newest first, with their post's url."""
     return db().execute(
         """SELECT r.*, p.url, p.text FROM reports r JOIN posts p ON p.id = r.post_id
-           WHERE r.seen_at >= ? AND r.cleared_at IS NULL AND r.kind != 'gone' AND r.lat IS NOT NULL
+           WHERE r.seen_at >= ? AND r.cleared_at IS NULL AND r.kind IN ('trikojis', 'reidas', 'nezymetas') AND r.lat IS NOT NULL
            ORDER BY r.seen_at DESC""",
         (time.time() - hours * 3600,),
     ).fetchall()
@@ -103,7 +116,7 @@ def unplaced_reports(hours):
     """Recent reports that could not be put on the map."""
     return db().execute(
         """SELECT r.*, p.url FROM reports r JOIN posts p ON p.id = r.post_id
-           WHERE r.seen_at >= ? AND r.cleared_at IS NULL AND r.kind != 'gone' AND r.lat IS NULL
+           WHERE r.seen_at >= ? AND r.cleared_at IS NULL AND r.kind IN ('trikojis', 'reidas', 'nezymetas') AND r.lat IS NULL
            ORDER BY r.seen_at DESC""",
         (time.time() - hours * 3600,),
     ).fetchall()

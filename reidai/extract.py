@@ -7,24 +7,24 @@ import requests
 
 OLLAMA_URL = (os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen3.5:4b"
-KINDS = ("radar", "police", "gone", "other")
+KINDS = ("trikojis", "reidas", "nezymetas", "gone")
 
-PROMPT = """Tu skaitai Facebook grupės „Reidas" įrašą. Grupėje vairuotojai praneša, kur stovi greičio matuokliai (radarai) ir policijos reidai / patruliai.
+PROMPT = """Tu skaitai Facebook grupės „Reidas" įrašą. Grupėje vairuotojai praneša, kur stovi greičio matuokliai, policijos reidai ir kur važinėja nežymėti policijos automobiliai.
 Ištrauk kiekvieną įraše paminėtą vietą. Grąžink JSON pagal schemą.
 
 kind:
-- "gone": įrašas sako, kad toje vietoje jau nieko nebėra („nuvažiavo", „jau nėra", „nebėra", „išvažiavo", „švaru", „nuėmė"). Tai svarbiau už kitas rūšis: jei sakoma, kad radaro ar policijos jau nebėra, kind yra „gone".
-- "radar": mobilus greičio matuoklis, trikojis, „fotikas", „mašinėlė", „kamera", nežymėtas automobilis su radaru
-- "police": policija, reidas, patrulis, blaivumo tikrinimas, „mentai", „farai", „pareigūnai"
-- "other": eismo įvykis, kamštis ar kita, kas paminėta su vieta
+- "gone": įrašas sako, kad toje vietoje jau nieko nebėra („nuvažiavo", „jau nėra", „nebėra", „išvažiavo", „švaru", „nuėmė"). Tai svarbiau už kitas rūšis: jei sakoma, kad trikojo, reido ar nežymėto jau nebėra, kind yra „gone". Pvz. „Laisvės pr. jau nebėra nežymėto" → gone; „Ozo trikojo nebėra" → gone; „reidas nuvažiavo" → gone.
+- "trikojis": mobilus greičio matuoklis, stovintis prie kelio: „trikojis", „radaras", „fotikas", „mašinėlė", „kamera", „greičio matuoklis", „matuoja greitį", „greitis 60".
+- "reidas": policija stovi ir stabdo automobilius, tikrina dokumentus ar blaivumą: „reidas", „patikra", „pučiam", „blaivumas", „tikrina dokumentus", „stabdo visus", „policija stovi", „mentai", „farai", „pareigūnai".
+- "nezymetas": nežymėtas (civilinis) policijos automobilis, kuris važinėja gatve: „nežymėtas", „nežymėta", „civilinis", „bevardis", dažnai su automobilio marke ir spalva, pvz. „juodas Passat", „pilka Škoda". Nežymėtas automobilis su radaru taip pat yra „nezymetas".
+Jei įrašas nėra apie vieną iš šių (klausimas, reklama, eismo įvykis, kamštis, pokalbis), grąžink tuščią sąrašą reports.
 
 street: gatvės pavadinimas oficialia forma, pvz. „Ukmergės g.", „Gedimino pr.", „Geležinio Vilko g.", „Vakarinis aplinkkelis", „A1". Vairuotojai dažnai rašo tik pavadinimą be „g.", pvz. „Savanorių" = „Savanorių pr.", „Ukmergės" = „Ukmergės g.". Tuščia, jei nėra.
-cross_street: kita sankryžos gatvė ta pačia forma, jei vieta yra sankryža. Kitaip tuščia.
+cross_street: kita sankryžos gatvė ta pačia forma, jei vieta yra sankryža, pvz. „prie Ozo ir Ukmergės" → street „Ozo g.", cross_street „Ukmergės g.". Kitaip tuščia.
 landmark: orientyras, jei paminėtas (prekybos centras, degalinė, tiltas, žiedas, mikrorajonas), pvz. „Akropolis", „Maxima", „Žirmūnų tiltas". Kitaip tuščia.
-city: miestas ar gyvenvietė; jei nepaminėta, „Vilnius".
+city: miestas ar gyvenvietė, tik jei įraše aiškiai pasakyta, kad tai kitas miestas (pvz. „Trakuose", „Kaune"); kitaip „Vilnius". „Ukmergės", „Kalvarijų", „Savanorių", „Ozo" ir panašūs yra Vilniaus gatvės, ne miestai.
 direction: važiavimo kryptis, jei paminėta (pvz. „į centrą", „link Kauno"). Kitaip tuščia.
 
-Jei įraše nėra pranešimo apie vietą (klausimas, reklama, pokalbis), grąžink tuščią sąrašą reports.
 Nesugalvok vietų, kurių įraše nėra.
 
 Įrašas:
@@ -75,9 +75,7 @@ def extract(text):
     clean = []
     for rep in reports:
         rep = {k: str(rep.get(k) or "").strip() for k in SCHEMA["properties"]["reports"]["items"]["properties"]}
-        if rep["kind"] not in KINDS:
-            rep["kind"] = "other"
-        if rep["street"] or rep["landmark"]:
+        if rep["kind"] in KINDS and (rep["street"] or rep["landmark"]):
             clean.append(rep)
     return clean
 
