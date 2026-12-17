@@ -19,7 +19,8 @@ PROFILE_DIR = os.environ.get("REIDAI_PROFILE") or os.path.join(os.path.dirname(o
 DEBUG_DIR = os.environ.get("REIDAI_DEBUG_DIR") or os.path.dirname(PROFILE_DIR)
 
 # Runs in the page: expand "See more", then return the visible posts of the group feed:
-# [{text, url, time}], time being the post's full date as Facebook shows it on hover.
+# [{text, url, time, ago}], time being the post's full date as Facebook shows it on hover, and ago
+# the short "20 ч." / "4 hours ago" next to the author's name.
 EXTRACT_JS = r"""
 async () => {
   const feed = document.querySelector('[role="feed"]');
@@ -43,17 +44,18 @@ async () => {
       const t = el.innerText.trim();
       if (t && !ui.test(t)) lines.push(t);
     }
-    let url = '', time = '';
+    let url = '', time = '', ago = '';
     for (const a of article.querySelectorAll('a[href]')) {
       if (a.closest('[role="article"]') !== article) continue;
       if (!/\/(posts|permalink)\/\d+|multi_permalinks=\d+|story_fbid=\d+/.test(a.href) || /comment_id=/.test(a.href)) continue;
       url = a.href;
+      ago = a.innerText.trim();  // "20 ч.", "4 hours ago", "2h"
       const tip = document.getElementById(a.getAttribute('aria-describedby') || '');
       if (tip) time = tip.innerText.trim();
       break;
     }
     const text = lines.join('\n').replace(/\s*(…|\.\.\.)?\s*(Ещё|See more|Žiūrėti daugiau)$/i, '');
-    if (text && url) posts.push({text, url, time});
+    if (text && url) posts.push({text, url, time, ago});
   }
   return posts;
 }
@@ -90,6 +92,42 @@ def parse_time(text):
     except ValueError:
         return None
     return when.timestamp()
+
+
+# Unit words of the short "how long ago" label (Russian, English, Lithuanian): seconds per unit.
+AGO_UNITS = {}
+for _words, _unit in [("мин m min mins minute minutes", 60),
+                      ("ч час часа часов h hr hrs hour hours val", 3600),
+                      ("д дн дня дней день d day days", 86400),
+                      ("нед w wk week weeks sav", 7 * 86400)]:
+    AGO_UNITS.update(dict.fromkeys(_words.split(), _unit))
+
+
+def parse_ago(text):
+    """(seconds, unit) for "20 ч." / "4 hours ago" / "2h" / "5 min."; (0, 60) for "just now"; else None."""
+    low = text.lower()
+    if re.search(r"только что|just now|ką tik|dabar", low):
+        return 0, 60
+    m = re.fullmatch(r"\s*(\d{1,3})\s*([^\W\d_]+)\.?(\s+(ago|назад|atgal))?\s*", low)
+    if not m:
+        return None
+    unit = AGO_UNITS.get(m.group(2))
+    return (int(m.group(1)) * unit, unit) if unit else None
+
+
+def post_time(post, now=None):
+    """When the post was made. The full date on hover is exact but sometimes comes in another time
+    zone (10 hours behind on fresh posts); the short label is right but rounded down to its unit.
+    So the full date is used only when it agrees with the label."""
+    now = now or time.time()
+    exact = parse_time(post.get("time") or "")
+    ago = parse_ago(post.get("ago") or "")
+    if ago is None:
+        return exact
+    seconds, unit = ago
+    if exact is not None and now - seconds - unit - 120 <= exact <= now - seconds + 120:
+        return exact
+    return now - seconds
 
 
 POST_ID_RE = re.compile(r"/(?:posts|permalink)/(\d+)|multi_permalinks=(\d+)|story_fbid=(\d+)")
@@ -190,7 +228,7 @@ def poll(page, url):
             seen.add(pid)
             if group not in post["url"]:
                 continue  # a suggested post from another group
-            if store.add_post(pid, clean_url(post["url"]), post["text"], parse_time(post["time"])):
+            if store.add_post(pid, clean_url(post["url"]), post["text"], post_time(post)):
                 new += 1
             else:
                 known += 1

@@ -21,6 +21,9 @@ UA = {"User-Agent": "reidai-map/1.0 (personal Telegram bot)"}
 STREETS_FILE = os.environ.get("REIDAI_STREETS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "streets.json")
 CROSS_M = 60     # the two streets come this close: a crossing, or an interchange where one passes over the other
 LANDMARK_M = 250  # a landmark this close to the named street counts as being on it
+# The group also reports villages and roads around the city (Rakonys, Rudamina, Turgeliai...):
+# what is not found in the city's box is looked for in this wider one (s, w, n, e).
+REGION = (54.25, 24.55, 55.15, 25.85)
 
 # Street type words in Lithuanian names ("Ukmergės g.", "Gedimino pr.") and their long forms.
 STREET_TYPES = {
@@ -177,8 +180,8 @@ def unique_place(landmark):
     return None
 
 
-def nominatim(query):
-    s, w, n, e = bbox()
+def nominatim(query, box=None):
+    s, w, n, e = box or bbox()
     with _lock:
         wait = _last[0] + 1.1 - time.time()
         if wait > 0:
@@ -196,13 +199,13 @@ def nominatim(query):
     return (float(hits[0]["lat"]), float(hits[0]["lon"])) if hits else None
 
 
-def _nominatim_cached(query):
-    key = "n|" + query.lower()
+def _nominatim_cached(query, wide=False):
+    key = ("w|" if wide else "n|") + query.lower()
     hit = store.cache_get(key)
     if hit:
         return hit[:2] if hit[0] is not None else None
     try:
-        point = nominatim(query)
+        point = nominatim(query, REGION if wide else None)
     except (requests.RequestException, ValueError) as e:
         print(f"warning: Nominatim {query!r} failed ({e})", flush=True)
         return None  # not cached, so it is tried again next time
@@ -240,6 +243,11 @@ def geocode(rep):
             return (*point, 1)
     if street:
         point = (street_middle(street) if in_city else None) or _nominatim_cached(f"{street}, {city}")
+        if point:
+            return (*point, 0)
+    # Not in the city: a village or a road nearby ("Rakonys" read as "Rakonys g.").
+    for name in (landmark, normalize(street)[0] if street else "", city if not in_city else ""):
+        point = _nominatim_cached(name, wide=True) if name else None
         if point:
             return (*point, 0)
     return None

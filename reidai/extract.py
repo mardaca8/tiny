@@ -13,13 +13,13 @@ PROMPT = """Tu skaitai Facebook grupės „Reidas" įrašą. Grupėje vairuotoja
 Ištrauk kiekvieną įraše paminėtą vietą. Grąžink JSON pagal schemą.
 
 kind:
-- "gone": įrašas sako, kad toje vietoje jau nieko nebėra („nuvažiavo", „jau nėra", „nebėra", „išvažiavo", „švaru", „nuėmė"). Tai svarbiau už kitas rūšis: jei sakoma, kad trikojo, reido ar nežymėto jau nebėra, kind yra „gone". Pvz. „Laisvės pr. jau nebėra nežymėto" → gone; „Ozo trikojo nebėra" → gone; „reidas nuvažiavo" → gone.
-- "trikojis": mobilus greičio matuoklis, stovintis prie kelio: „trikojis", „radaras", „fotikas", „mašinėlė", „kamera", „greičio matuoklis", „matuoja greitį", „greitis 60".
+- "gone": įrašas sako, kad toje vietoje jau nieko nebėra („nuvažiavo", „jau nėra", „nebėra", „išvažiavo", „švaru", „nuėmė"). Tik aiškūs žodžiai, kad nebėra, reiškia „gone". Tai svarbiau už kitas rūšis: jei sakoma, kad trikojo, reido ar nežymėto jau nebėra, kind yra „gone". Pvz. „Laisvės pr. jau nebėra nežymėto" → gone; „Ozo trikojo nebėra" → gone; „reidas nuvažiavo" → gone.
+- "trikojis": mobilus greičio matuoklis, stovintis prie kelio: „trikojis", „radaras", „fotikas", „mašinėlė", „kamera", „greičio matuoklis", „matuoja greitį", „greitis 60", „šypsokitės", „nepamirškit šypsotis" (šypsotis kamerai). Jei įraše tik vietovės pavadinimas be kitų žodžių arba su linkėjimu (dažnai su nuotrauka), tai „trikojis", pvz. „Rakonys nepamiršam šipsuotys" → trikojis, street „Rakonys".
 - "reidas": policija stovi ir stabdo automobilius, tikrina dokumentus ar blaivumą: „reidas", „patikra", „pučiam", „blaivumas", „tikrina dokumentus", „stabdo visus", „policija stovi", „mentai", „farai", „pareigūnai".
 - "nezymetas": nežymėtas (civilinis) policijos automobilis, kuris važinėja gatve: „nežymėtas", „nežymėta", „civilinis", „bevardis", dažnai su automobilio marke ir spalva, pvz. „juodas Passat", „pilka Škoda". Nežymėtas automobilis su radaru taip pat yra „nezymetas".
 Jei įrašas nėra apie vieną iš šių (klausimas, reklama, eismo įvykis, kamštis, pokalbis), grąžink tuščią sąrašą reports.
 
-street: gatvės pavadinimas oficialia forma, pvz. „Ukmergės g.", „Gedimino pr.", „Geležinio Vilko g.", „Vakarinis aplinkkelis", „A1". Vairuotojai dažnai rašo tik pavadinimą be „g.", pvz. „Savanorių" = „Savanorių pr.", „Ukmergės" = „Ukmergės g.". Tuščia, jei nėra.
+street: gatvės pavadinimas oficialia forma, pvz. „Ukmergės g.", „Gedimino pr.", „Geležinio Vilko g.", „Vakarinis aplinkkelis", „A1". Vairuotojai dažnai rašo tik pavadinimą be „g.", pvz. „Savanorių" = „Savanorių pr.", „Ukmergės" = „Ukmergės g.". Vairuotojai dažnai rašo be lietuviškų raidžių: atstatyk jas, pvz. „Eisiskiu pl" = „Eišiškių pl.", „Zirmunu" = „Žirmūnų g.". Tuščia, jei nėra.
 cross_street: kita sankryžos gatvė ta pačia forma, jei vieta yra sankryža, pvz. „prie Ozo ir Ukmergės" → street „Ozo g.", cross_street „Ukmergės g.". Kitaip tuščia.
 landmark: orientyras, jei paminėtas (prekybos centras, degalinė, tiltas, žiedas, mikrorajonas), pvz. „Akropolis", „Maxima", „Žirmūnų tiltas". Kitaip tuščia.
 city: miestas ar gyvenvietė, tik jei įraše aiškiai pasakyta, kad tai kitas miestas (pvz. „Trakuose", „Kaune"); kitaip „Vilnius". „Ukmergės", „Kalvarijų", „Savanorių", „Ozo" ir panašūs yra Vilniaus gatvės, ne miestai.
