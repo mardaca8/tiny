@@ -26,6 +26,7 @@ import yaml
 import query
 import shops
 import stats
+import summary
 
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.yaml")
 
@@ -162,8 +163,13 @@ def format_answer(search, results, per_shop, novnc):
         # Cheapest first; items without a price last.
         for it in sorted(r["items"], key=lambda it: (it["price"] is None, it["price"] or 0))[:per_shop]:
             price = money(it["price"]) if it["price"] is not None else "?"
+            if it.get("out_of_stock"):
+                price = "нет в наличии" if it["price"] is None else price + ", нет в наличии"
             extra = f" · {html.escape(it['extra'])}" if it["extra"] else ""
             out.append(f'• <a href="{html.escape(it["url"])}">{html.escape(it["title"][:90])}</a> — <b>{price}</b>{extra}')
+    conclusion = summary.conclude(results, {k: v[0] for k, v in shops.SHOPS.items()})
+    if conclusion:
+        out.append(conclusion)
     if any(r["shop"] == "fb" and r.get("logged_out") for r in results):
         out.append(f"\n⚠️ Facebook: не выполнен вход, результатов меньше. Войди через {novnc}")
     return "\n".join(out)

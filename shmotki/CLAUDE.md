@@ -28,6 +28,9 @@ How it works
 - Shops that often ask "are you human" (settings careful_shops, or a check in the last 14 days) are searched
   with only careful_variants strings: the kinds (query.KINDS) that found kept items there most often,
   learnt in /data/stats.json (stats.py). Items in the answer are sorted cheapest first.
+- summary.py ends each answer with a conclusion worked out in code (not by the model): the lowest price,
+  the best price per litre/kg/piece from sizes in the titles ("5L+1L", "4x500ml", "4L x 4vnt"), and the
+  cheapest shop for each pack size sold by several shops. Out-of-stock items are marked and left out.
 - "Are you human" pages (Vinted, Cloudflare on kaina24) are not bypassed: the answer asks to pass them
   by hand in noVNC (port 6081; reidai has 6080, display :99 and VNC 5900, so shmotki uses :98 and 5901).
 - debug-<shop>.png/html in /data show the page when a shop gave no results.

@@ -291,12 +291,19 @@ def card_prices(card):
     return [p for p in prices if p]
 
 
+OUT_OF_STOCK_RE = re.compile(r"prekės neturime|nėra sandėlyje|neturime|išparduota|nėra prekyboje|out of stock|"
+                             r"sold out|нет в наличии", re.I)
+
+
 def card_parse(shop, pick=min):
     """A reader for cards found by selector: the title is the card's main link, the price the lowest
     (a sale price under the old one) or, with pick=max, the highest (one piece, not a bulk price)."""
     def parse(card):
         prices = card_prices(card)
-        return item(shop, card["label"], pick(prices) if prices else None, card["url"].split("?")[0])
+        it = item(shop, card["label"], pick(prices) if prices else None, card["url"].split("?")[0])
+        if any(OUT_OF_STOCK_RE.search(line) for line in card["lines"]):
+            it["out_of_stock"] = True
+        return it
     return parse
 
 
