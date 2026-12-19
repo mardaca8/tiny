@@ -1,0 +1,25 @@
+# Start, or update after changing the code or settings.yaml:  docker compose up -d --build
+# Needs a .env file (copy .env.example). Then log in to Facebook once at http://<this machine>:6081/vnc.html
+#
+# Uses the Ollama already running on the host (localhost:11434), the same one as reidai.
+services:
+  shmotki:
+    build: .
+    container_name: shmotki
+    env_file: .env
+    # The host's network: reaches the host's Ollama on localhost, and serves noVNC on NOVNC_PORT
+    # (password VNC_PASSWORD).
+    network_mode: host
+    volumes:
+      - data:/data
+    shm_size: 1gb  # Chromium with five tabs needs more shared memory than Docker's default 64 MB
+    restart: unless-stopped
+    init: true
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+volumes:
+  data:

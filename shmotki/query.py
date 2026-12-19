@@ -1,0 +1,183 @@
+"""The local Ollama model: turns a question from the chat into a search, and drops results that do not
+match what was asked."""
+
+import json
+import os
+import re
+
+import requests
+
+OLLAMA_URL = (os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen3.5:4b"
+SHOP_KEYS = ["fb", "skelbiu", "vinted", "kaina24", "kainos"]
+
+PARSE_PROMPT = """Пользователь ищет вещь на литовских сайтах объявлений и сравнения цен (Facebook Marketplace, skelbiu.lt, vinted.lt, kaina24.lt, kainos.lt). Его сообщение ниже. Верни JSON по схеме, поля по порядку.
+
+wish: одна фраза по-русски — что именно человек хочет найти, с размером, полом, состоянием, если они сказаны.
+item: только сама вещь по-русски, в начальной форме, без пола, размера, цвета, состояния и цены. «мужская зимняя куртка L до 60» → «зимняя куртка»; «ищу коляску для ребёнка» → «детская коляска».
+query: item в переводе НА ЛИТОВСКИЙ, 1–4 слова, как вещь называют в заголовках объявлений, с литовскими буквами. Примеры:
+  зимняя куртка → žieminė striukė
+  куртка → striukė
+  пуховик → pūkinė striukė
+  зимние ботинки → žieminiai batai
+  кроссовки → sportbačiai
+  детская коляска → vaikiškas vežimėlis
+  велосипед → dviratis
+  зимние шины 16 → žieminės padangos R16
+  диван → sofa
+  стиральная машина → skalbimo mašina
+  моторное масло 5w30 → alyva 5W30
+  тормозные колодки → stabdžių kaladėlės
+  тормозные диски → stabdžių diskai
+  масляный фильтр → tepalo filtras
+  воздушный фильтр → oro filtras
+  аккумулятор → akumuliatorius
+  свечи зажигания → uždegimo žvakės
+  антифриз → aušinimo skystis
+  дворники → valytuvai
+  амортизатор → amortizatorius
+  паяльник → lituoklis
+Названия брендов и моделей оставь как есть: «iPhone 13 128», «PS5», «Dyson V11».
+variants: 2–3 других поисковых строки для той же вещи, как продавцы могут написать её в названии товара: без слова-категории и с ним («Castrol EDGE 5W30» и «alyva Castrol EDGE 5W30»), полное название вместо сокращения и наоборот («LL» ↔ «Longlife», «RPi» ↔ «Raspberry Pi»), синоним по-литовски («striukė» ↔ «švarkas», «kaladėlės» ↔ «trinkelės»), по-английски, если так часто пишут в названиях. Не повторяй query, не добавляй цену, размер и пол.
+min_price, max_price: цена в евро, если указана («до 50» → max_price 50, «от 100» → min_price 100, «около 200» → min_price 150, max_price 250). Иначе 0.
+shops: если пользователь просит искать только на определённых сайтах, их ключи: fb (Facebook, маркетплейс, фейсбук), skelbiu, vinted (винтед), kaina24, kainos. Иначе пустой список.
+
+{context}Сообщение:
+\"\"\"
+{text}
+\"\"\""""
+
+PARSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "wish": {"type": "string"},
+        "item": {"type": "string"},
+        "query": {"type": "string"},
+        "variants": {"type": "array", "items": {"type": "string"}},
+        "min_price": {"type": "number"},
+        "max_price": {"type": "number"},
+        "shops": {"type": "array", "items": {"type": "string", "enum": SHOP_KEYS}},
+    },
+    "required": ["wish", "item", "query", "variants", "min_price", "max_price", "shops"],
+}
+
+FILTER_PROMPT = """Человек ищет: {wish}
+Его сообщение: «{text}»
+
+Ниже найденные объявления и товары, пронумерованные. Верни номера тех, которые подходят: это та самая вещь (а не аксессуар, запчасть, вещь для другого назначения или объявление «ищу/куплю»), и если в просьбе указаны размер, пол, возраст или состояние, они не противоречат. Если что-то неизвестно из заголовка, считай, что подходит.
+
+{items}"""
+
+FILTER_SCHEMA = {
+    "type": "object",
+    "properties": {"keep": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["keep"],
+}
+
+
+def chat(prompt, schema, timeout=600):
+    r = requests.post(
+        f"{OLLAMA_URL}/api/chat",
+        json={
+            "model": OLLAMA_MODEL,
+            "messages": [{"role": "user", "content": prompt}],
+            "format": schema,
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0},
+            "keep_alive": "30m",
+        },
+        timeout=timeout,  # CPU-only machines are slow, especially on the first call that loads the model
+    )
+    r.raise_for_status()
+    return json.loads(r.json()["message"]["content"])
+
+
+def parse(text, context=""):
+    """{query, min_price, max_price, shops, wish} for a question from the chat. context: what the shops
+    sell (for a /command), so that "масло" becomes engine oil in car parts shops."""
+    context = f"Поиск идёт в магазинах: {context}. Пойми сообщение в этом смысле.\n\n" if context else ""
+    out = chat(PARSE_PROMPT.format(text=text[:1000], context=context), PARSE_SCHEMA)
+    query = re.sub(r"\s+", " ", str(out.get("query") or "")).strip()[:80]
+    lo, hi = (float(out.get(k) or 0) for k in ("min_price", "max_price"))
+    if lo and hi and lo > hi:
+        lo, hi = hi, lo
+    shops = [s for s in SHOP_KEYS if s in (out.get("shops") or [])]
+    query = query or text.strip()[:80]
+    extra = [str(v) for v in out.get("variants") or [] if isinstance(v, str)]
+    return {"query": query, "variants": variants(query, text, extra), "min_price": lo or None,
+            "max_price": hi or None, "shops": shops, "wish": str(out.get("wish") or text).strip()}
+
+
+ACCENTS = str.maketrans("ąčęėįšųūžĄČĘĖĮŠŲŪŽ", "aceeisuuzACEEISUUZ")
+
+
+# Kinds of search strings, in the order they are tried when nothing is known yet about a shop.
+KINDS = ["model", "text", "nohyphen", "nocategory", "synonym", "hyphen", "space", "noaccent"]
+
+
+def variants(query, text="", extra=(), limit=8):
+    """[(kind, search string)] for the same thing, the model's query first: shops match words literally,
+    so "Castrol EDGE 5W-30" finds nothing where the titles say "5W30", and the other way round.
+    - text: the question itself, when it is already a search (no Cyrillic: "Castrol EDGE 5W-30 LL");
+    - nohyphen / hyphen: "5W-30" -> "5W30" and "5W30" -> "5W-30"; space: "5W-30" -> "5W 30";
+    - nocategory: without a category word the model put in front ("alyva Castrol…" -> "Castrol…");
+    - synonym: the model's own variants (synonyms, Longlife for LL);
+    - noaccent: without Lithuanian letters (titles written without them).
+    Which kinds work best differs by shop: stats.py learns it."""
+    def clean(v):
+        return re.sub(r"\s+", " ", str(v)).strip(" ,.;")[:80]
+
+    out, seen = [], set()
+
+    def add(kind, v):
+        v = clean(v)
+        if v and v.lower() not in seen:
+            seen.add(v.lower())
+            out.append((kind, v))
+
+    base = [("model", clean(query))]
+    if text and not re.search(r"[а-яё]", text, re.I):
+        base.append(("text", clean(text)))
+    words = base[0][1].split()
+    if len(words) >= 3 and words[0].lower().translate(ACCENTS) not in text.lower().translate(ACCENTS):
+        base.append(("nocategory", " ".join(words[1:])))  # a category word the question did not have
+    for kind, v in base:
+        add(kind, v)
+    for _, v in base:
+        add("nohyphen", re.sub(r"(?<=\w)-(?=\w)", "", v))
+        add("hyphen", re.sub(r"\b(\d{1,2})([wW])(\d{2})\b", r"\1\2-\3", v))
+    for v in extra:
+        add("synonym", v)
+    for _, v in base:
+        add("space", re.sub(r"(?<=\w)-(?=\w)", " ", v))
+    for _, v in list(out):
+        add("noaccent", v.translate(ACCENTS))
+    return out[:limit]
+
+
+def relevant(text, wish, items):
+    """The items that match the request, in the same order. Everything when the model gives nothing back."""
+    if not items:
+        return items
+    lines = []
+    for i, it in enumerate(items, 1):
+        price = f" — {it['price']:g} €" if it["price"] is not None else ""
+        extra = f" — {it['extra']}" if it["extra"] else ""
+        lines.append(f"{i}. {it['title'][:120]}{price}{extra}")
+    keep = chat(FILTER_PROMPT.format(wish=wish, text=text[:500], items="\n".join(lines)), FILTER_SCHEMA).get("keep")
+    keep = {k for k in keep or [] if isinstance(k, int) and 1 <= k <= len(items)}
+    if not keep:
+        return items  # a model that drops everything is more likely wrong than every result
+    return [it for i, it in enumerate(items, 1) if i in keep]
+
+
+def ensure_model():
+    """Pull the model into Ollama if it is not there yet (first start of the container)."""
+    tags = requests.get(f"{OLLAMA_URL}/api/tags", timeout=30).json().get("models") or []
+    names = {m.get("name") for m in tags} | {m.get("model") for m in tags}
+    if OLLAMA_MODEL in names or f"{OLLAMA_MODEL}:latest" in names:
+        return
+    print(f"Pulling {OLLAMA_MODEL} into Ollama, this can take a while...", flush=True)
+    r = requests.post(f"{OLLAMA_URL}/api/pull", json={"model": OLLAMA_MODEL, "stream": False}, timeout=3600)
+    r.raise_for_status()

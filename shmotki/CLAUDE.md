@@ -1,0 +1,33 @@
+Idea
+
+A Chromium browser runs in a container on the OptiPlex (next to reidai), with Facebook logged in, and
+searches Facebook Marketplace, skelbiu.lt, vinted.lt, kaina24.lt and kainos.lt when asked in the topic
+"Shmotki" of the Telegram group. It only answers questions: nothing is watched or stored.
+
+How it works
+
+- shmotki.py: Telegram bot (its own token), reads plain messages in TELEGRAM_THREAD_ID only and answers
+  as a reply there: a status message that is edited into the answer. Bot texts are in Russian.
+- query.py: Ollama (the host's, shared with reidai) turns the question into {query in Lithuanian,
+  min/max price, shops, wish}, then picks the results that match the wish.
+- shops.py: one persistent Chromium (async Playwright), a reused tab per shop, all shops at once.
+  Cards are found generically: links matching the shop's item pattern, each grown to the largest block
+  linking to no other item; the shop's parser reads title/price/extra from its lines. kainos.lt is read
+  from its schema.org ItemList instead. Price ranges go into the search address and are checked again.
+- With SURFSHARK_USER/SURFSHARK_PASS set, the whole browser (every shop, Facebook too) goes through
+  Surfshark's Vilnius HTTPS proxy, the same server as benz (shops.PROXY_SERVER). Ollama and Telegram do not.
+- /elektronika (settings.yaml commands:) searches only anodas, rcl, lemona, evita. Their cards are found by a
+  CSS selector ("css:..." in SHOPS) instead of an item link pattern; rcl.lt first shows product groups, so
+  PREPARE opens its biggest subgroup. A shop with no results is searched again without the query's last word.
+- /auto (settings.yaml commands:) searches car parts shops. trodo, ic24, autoaibe and daliubaze sit behind
+  Cloudflare Turnstile (a checkbox in an iframe, also inside a normal page: TURNSTILE_JS), passed by hand.
+- Every shop is searched for several spellings (query.variants: the model's query, the question itself when
+  it has no Cyrillic, 5W-30/5W30, without a category word the model added, the model's own variants,
+  without Lithuanian letters; settings query_variants), one after another in the shop's tab; results are
+  merged in turns. Extra spellings wait 8 s for results instead of 20.
+- Shops that often ask "are you human" (settings careful_shops, or a check in the last 14 days) are searched
+  with only careful_variants strings: the kinds (query.KINDS) that found kept items there most often,
+  learnt in /data/stats.json (stats.py). Items in the answer are sorted cheapest first.
+- "Are you human" pages (Vinted, Cloudflare on kaina24) are not bypassed: the answer asks to pass them
+  by hand in noVNC (port 6081; reidai has 6080, display :99 and VNC 5900, so shmotki uses :98 and 5901).
+- debug-<shop>.png/html in /data show the page when a shop gave no results.

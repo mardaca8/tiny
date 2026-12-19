@@ -1,0 +1,32 @@
+# Shops a plain question searches, in the order they are shown. Remove one to stop searching it.
+shops: [fb, skelbiu, vinted, kaina24, kainos]
+
+# Commands that search only some shops: /elektronika raspberry pi 3b+
+commands:
+  elektronika: [anodas, rcl, lemona, evita]
+  auto: [visitepalai, alyva, trodo, ic24, pigiausiosdalys, autoaibe, daliubaze]
+
+# What each command's shops sell, told to the model so it reads the question that way.
+command_context:
+  elektronika: электроника, электронные компоненты, модули, Raspberry Pi, Arduino, инструменты для пайки
+  auto: автозапчасти, масла и жидкости для автомобиля, аккумуляторы, шины, автоаксессуары
+
+# Facebook Marketplace city (as in its address: facebook.com/marketplace/<city>/...).
+fb_location: vilnius
+
+# Ways to write the search tried in every shop ("5W-30" and "5W30", with and without the category word,
+# the model's synonyms); their results are merged. More finds more but takes longer (a page load each).
+query_variants: 5
+
+# Shops that often ask "are you human": searched with only careful_variants strings, those that have
+# found the most there (learnt in /data/stats.json). A shop that asked for a check in the last 14 days
+# counts as careful too.
+careful_shops: [trodo, ic24, autoaibe, daliubaze]
+careful_variants: 2
+
+# Results read from each shop and given to the model to pick from; results shown per shop.
+per_shop_checked: 12
+per_shop: 5
+
+# Let the model drop results that are not what was asked (slower on a CPU, by ~10-30 s).
+filter_with_model: true
