@@ -181,3 +181,44 @@ def ensure_model():
     print(f"Pulling {OLLAMA_MODEL} into Ollama, this can take a while...", flush=True)
     r = requests.post(f"{OLLAMA_URL}/api/pull", json={"model": OLLAMA_MODEL, "stream": False}, timeout=3600)
     r.raise_for_status()
+
+
+# Model numbers in the question ("10a", "3b+", "5w30", "rtx4060"): a title naming another model
+# ("Pixel 9a" for "Pixel 10a") is dropped before the model filter, which misses such differences.
+SIZE_TOKEN_RE = re.compile(r"^\d+([.,]\d+)?(l|ml|kg|g|gr|gb|tb|mb|mah|w|v|cm|mm|m|eur|vnt|ltr)$", re.I)
+
+
+def squash(s):
+    return re.sub(r"[^0-9a-zа-яąčęėįšųūž]", "", (s or "").lower())
+
+
+def model_codes(text):
+    codes = []
+    for token in re.split(r"[\s/,;()]+", (text or "").lower()):
+        t = token.strip(".!?:\"'€")
+        core = squash(t)
+        if (len(core) >= 2 and re.search(r"\d", core) and re.search(r"[a-zа-я]", core)
+                and not SIZE_TOKEN_RE.match(t.replace("-", "")) and not re.search(r"€|eur", t)):
+            codes.append(core)
+    return codes
+
+
+def has_codes(title, codes):
+    """Each code stands alone in the title, not inside a longer number: "10a" is in "Pixel 10a" and
+    "MOBIL1ESP5W30NEW1L"-like "5w30", not in "27G810A"."""
+    t = re.sub(r"[^0-9a-zа-яąčęėįšųūž]+", " ", (title or "").lower())
+    def found(c):  # "3b" also in "3 B+", "5w30" in "5W-30"
+        return re.search(r"(?<!\d)" + r" ?".join(re.escape(ch) for ch in c) + r"(?!\d)", t)
+    return all(found(c) for c in codes)
+
+
+# Cases, glass, empty boxes for the thing asked about: dropped unless the question asks for one.
+# The model filter misses them now and then, and they are always the "cheapest" result.
+ACCESSORY_RE = re.compile(
+    r"\b(d[eė]kl\w*|dekliuk\w*|etui|kuoret|case|bumper|stikl\w*|apsaugin\w*|pl[eė]vel\w*|"
+    r"screen protector|tempered|pude[lł]ko|opakowanie|wyt[lł]oczka|d[eė][zž]ut\w* be|tu[sš]\w* d[eė][zž]ut\w*|"
+    r"чехол|стекло|коробка|пленка|плёнка)\b", re.I)
+
+
+def accessory(title, text):
+    return bool(ACCESSORY_RE.search(title or "")) and not ACCESSORY_RE.search(text or "")

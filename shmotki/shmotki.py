@@ -200,6 +200,12 @@ async def answer(browser, text, settings, use_model=True, progress=None, only=No
     if "fb" in search["shops"]:
         results[search["shops"].index("fb")]["logged_out"] = not await browser.fb_logged_in()
 
+    codes = query.model_codes(text)
+    if codes:
+        for r in results:
+            r["items"] = [it for it in r["items"] if query.has_codes(it["title"], codes)]
+    for r in results:
+        r["items"] = [it for it in r["items"] if not query.accessory(it["title"], text)]
     if use_model and settings.get("filter_with_model", True):
         everything = [it for r in results for it in r["items"]]
         if everything:

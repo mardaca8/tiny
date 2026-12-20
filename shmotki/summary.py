@@ -7,8 +7,10 @@ import re
 
 # "1L", "4 l", "500ml", "5L+1L", "4x1L", "2 x 500 ml", "1,5 kg", "250g", "4 vnt", "2vnt."
 NUM = r"(\d+(?:[.,]\d+)?)"
-UNIT_RE = re.compile(NUM + r"\s*(ml|l|ltr|litr\w*|kg|g|gr)\b", re.I)
-MULTI_RE = re.compile(r"(\d+)\s*[x×]\s*" + NUM + r"\s*(ml|l|ltr|litr\w*|kg|g|gr)\b", re.I)
+# Grams only written lowercase ("250g", "500 gr"): "5G" is a network and "128 Gt"/"GB" is memory.
+UNITS = r"(?:(?i:ml|l|ltr|litr\w*|kg)|g|gr)"
+UNIT_RE = re.compile(NUM + r"\s*(" + UNITS + r")\b")
+MULTI_RE = re.compile(r"(\d+)\s*[xX×]\s*" + NUM + r"\s*(" + UNITS + r")\b")
 PIECES_RE = re.compile(r"(\d+)\s*(vnt|pcs|pc|шт|komplekt\w*)\b", re.I)
 UNIT_NAME = {"l": "л", "kg": "кг", "vnt": "шт"}
 PER_NAME = {"l": "литр", "kg": "килограмм", "vnt": "штуку"}
@@ -38,7 +40,7 @@ def size(t):
     parts = UNIT_RE.findall(t)
     if parts:
         # "5L+1L" holds both; otherwise the first size named is the pack's
-        joined = re.search(NUM + r"\s*(l|ml|kg|g)\s*\+\s*" + NUM + r"\s*(l|ml|kg|g)\b", t, re.I)
+        joined = re.search(NUM + r"\s*(" + UNITS + r")\s*\+\s*" + NUM + r"\s*(" + UNITS + r")\b", t)
         if joined:
             a = normalize(number(joined.group(1)), joined.group(2).lower())
             b = normalize(number(joined.group(3)), joined.group(4).lower())

@@ -31,6 +31,10 @@ How it works
 - summary.py ends each answer with a conclusion worked out in code (not by the model): the lowest price,
   the best price per litre/kg/piece from sizes in the titles ("5L+1L", "4x500ml", "4L x 4vnt"), and the
   cheapest shop for each pack size sold by several shops. Out-of-stock items are marked and left out.
+  Grams count only when written lowercase ("250g"): "5G" and "128 GB" are not weights.
+- Model numbers in the question ("10a", "3b+", "5w30": letters with digits, not sizes like 128gb or 5l) must
+  appear in a title (query.model_codes): "Pixel 9a" is dropped for "Pixel 10a" before the model filter.
+  Cases, glass and empty boxes (query.ACCESSORY_RE) are dropped too unless the question asks for one.
 - "Are you human" pages (Vinted, Cloudflare on kaina24) are not bypassed: the answer asks to pass them
   by hand in noVNC (port 6081; reidai has 6080, display :99 and VNC 5900, so shmotki uses :98 and 5901).
 - debug-<shop>.png/html in /data show the page when a shop gave no results.
