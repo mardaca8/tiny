@@ -10,6 +10,9 @@ Telegram-группы. Ответ приходит туда же.
 
 Автозапчасти и масла — `/auto 5w30`, `/auto stabdžių diskai Golf 5`.
 
+Новые листовки Lidl «NE MAISTO PREKIŲ PASIŪLYMAI» бот сам присылает в тему из `LIDL_THREAD_ID`
+(PDF и ссылка, проверка раз в 3 часа; список листовок — `lidl_leaflets` в `settings.yaml`).
+
 ## Запуск на OptiPlex
 
 1. Бот из @BotFather (свой, не reidai/benz). Там же: `/setprivacy` → выбрать бота → **Disable**,
@@ -22,7 +25,8 @@ Telegram-группы. Ответ приходит туда же.
 4. `docker compose up -d --build`
 5. Узнай номер темы: напиши что-нибудь в теме Shmotki и посмотри `docker compose logs shmotki` —
    там строка `ignored a message in chat ..., topic 12`. Впиши `TELEGRAM_THREAD_ID=12` в `.env`
-   и `docker compose up -d`.
+   и `docker compose up -d`. Так же для листовок Lidl: напиши в теме Lidlos и впиши её номер в
+   `LIDL_THREAD_ID`.
 6. Открой `http://<optiplex>:6081/vnc.html`, введи `VNC_PASSWORD`, в окне браузера открой
    facebook.com и войди (один раз; вход хранится в томе `data`).
 7. В теме Shmotki: `/help` или просто вопрос.

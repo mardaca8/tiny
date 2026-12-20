@@ -23,6 +23,7 @@ import traceback
 import requests
 import yaml
 
+import lidl
 import query
 import shops
 import stats
@@ -94,6 +95,33 @@ def send(text, reply_to=None):
     if reply_to:
         params["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
     return telegram("sendMessage", **params)
+
+
+def lidl_target():
+    """(chat, topic) for Lidl leaflets: LIDL_THREAD_ID in LIDL_CHAT_ID (default TELEGRAM_CHAT_ID), or None."""
+    topic = os.environ.get("LIDL_THREAD_ID")
+    if not topic:
+        return None
+    return os.environ.get("LIDL_CHAT_ID") or os.environ["TELEGRAM_CHAT_ID"], int(topic)
+
+
+def send_lidl_message(text):
+    chat, topic = lidl_target()
+    telegram("sendMessage", chat_id=chat, message_thread_id=topic, text=text, parse_mode="HTML",
+             link_preview_options={"is_disabled": True})
+
+
+def send_lidl_document(filename, body, caption):
+    """A file with an HTML caption to the Lidl topic (multipart: the file is uploaded, up to 50 MB)."""
+    chat, topic = lidl_target()
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendDocument",
+                          data={"chat_id": chat, "message_thread_id": topic, "caption": caption, "parse_mode": "HTML"},
+                          files={"document": (filename, body, "application/pdf")}, timeout=300)
+        r.raise_for_status()
+    except requests.RequestException as e:
+        raise requests.RequestException(str(e).replace(token, "<token>")) from None
 
 
 def edit(message_id, text):
@@ -267,6 +295,9 @@ async def bot(settings, headless):
         await asyncio.to_thread(telegram, "setMyCommands", commands=commands)
     except requests.RequestException as e:
         print(f"warning: setMyCommands failed ({e})", flush=True)
+    if lidl_target():
+        asyncio.create_task(lidl.watch(browser, settings, send_lidl_document, send_lidl_message))
+        print(f"lidl: sending new leaflets to topic {lidl_target()[1]}", flush=True)
     me = await asyncio.to_thread(telegram, "getMe")
     print(f"@{me['username']} listening in chat {os.environ['TELEGRAM_CHAT_ID']}, topic {thread_id() or 'General'}", flush=True)
     offset = None

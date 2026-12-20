@@ -2,7 +2,7 @@ Idea
 
 A Chromium browser runs in a container on the OptiPlex (next to reidai), with Facebook logged in, and
 searches Facebook Marketplace, skelbiu.lt, vinted.lt, kaina24.lt and kainos.lt when asked in the topic
-"Shmotki" of the Telegram group. It only answers questions: nothing is watched or stored.
+"Shmotki" of the Telegram group. It only answers questions; the one thing it watches is Lidl's leaflets.
 
 How it works
 
@@ -42,3 +42,8 @@ How it works
 - "Are you human" pages (Vinted, Cloudflare on kaina24) are not bypassed: the answer asks to pass them
   by hand in noVNC (port 6081; reidai has 6080, display :99 and VNC 5900, so shmotki uses :98 and 5901).
 - debug-<shop>.png/html in /data show the page when a shop gave no results.
+- lidl.py: with LIDL_THREAD_ID set, every lidl_every_hours the bot's browser (so the proxy) opens
+  lidl.lt/c/kainu-leidiniai, takes the cards starting with a settings lidl_leaflets name ("NE MAISTO PREKIŲ
+  PASIŪLYMAI"), reads each one's PDF and dates from endpoints.leaflets.schwarz/v4/flyer, and sends new ones
+  to that topic as the PDF (uploaded, up to 50 MB; else a PDF link) with the leaflet's link. Sent identifiers
+  are kept in /data/lidl.json; leaflets already over are skipped. `python lidl.py --dry` shows what is there.

@@ -30,3 +30,8 @@ per_shop: 5
 
 # Let the model drop results that are not what was asked (slower on a CPU, by ~10-30 s).
 filter_with_model: true
+
+# Lidl leaflets sent to the topic LIDL_THREAD_ID (.env) when new ones appear on lidl.lt/c/kainu-leidiniai,
+# as a PDF and a link. Names are how the cards start ("MAISTO PREKIŲ PASIŪLYMAI" adds the food ones).
+lidl_leaflets: ["NE MAISTO PREKIŲ PASIŪLYMAI"]
+lidl_every_hours: 3
