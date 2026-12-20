@@ -105,6 +105,9 @@ def parse(text, context=""):
     shops = [s for s in SHOP_KEYS if s in (out.get("shops") or [])]
     query = query or text.strip()[:80]
     extra = [str(v) for v in out.get("variants") or [] if isinstance(v, str)]
+    stems = must_stems(text)
+    if stems and not has_words(query, stems):
+        query = re.sub(r"\s+", " ", text).strip()[:80]  # "pixel watch" -> "rožikliai": the question was the search
     return {"query": query, "variants": variants(query, text, extra), "min_price": lo or None,
             "max_price": hi or None, "shops": shops, "wish": str(out.get("wish") or text).strip()}
 
@@ -129,9 +132,12 @@ def variants(query, text="", extra=(), limit=8):
         return re.sub(r"\s+", " ", str(v)).strip(" ,.;")[:80]
 
     out, seen = [], set()
+    stems = must_stems(text)
 
     def add(kind, v):
         v = clean(v)
+        if stems and not has_words(v, stems):
+            return  # lost a word of the question: a translated brand, "rožiklis" for "watch"
         if v and v.lower() not in seen:
             seen.add(v.lower())
             out.append((kind, v))
@@ -217,8 +223,36 @@ def has_codes(title, codes):
 ACCESSORY_RE = re.compile(
     r"\b(d[eė]kl\w*|dekliuk\w*|etui|kuoret|case|bumper|stikl\w*|apsaugin\w*|pl[eė]vel\w*|"
     r"screen protector|tempered|pude[lł]ko|opakowanie|wyt[lł]oczka|d[eė][zž]ut\w* be|tu[sš]\w* d[eė][zž]ut\w*|"
+    r"band|strap|charger|kabel\w*|cable|krovikl\w*|[iį]krovikl\w*|pakrovikl\w*|dir[zž]el\w*|apyrank\w*|"
+    r"ranneke|pasek|[lł]adowar\w*|spigen|ремеш\w*|зарядк\w*|"
     r"чехол|стекло|коробка|пленка|плёнка)\b", re.I)
 
 
 def accessory(title, text):
-    return bool(ACCESSORY_RE.search(title or "")) and not ACCESSORY_RE.search(text or "")
+    """An accessory for the thing, not the thing. What comes with it does not count: "Pixel Watch …
+    with Sport Band" is a watch."""
+    t = re.split(r"\b(?:with|su|kartu su|w/|\+)\s", title or "", maxsplit=1, flags=re.I)[0]
+    return bool(ACCESSORY_RE.search(t)) and not ACCESSORY_RE.search(text or "")
+
+
+# Words of a question written in Latin letters ("pixel watch", "castrol edge"): brands and names the
+# model may translate or drop, so each must start a word in a title (accents ignored, endings cut).
+STOP_WORDS = {"iki", "nuo", "eur", "euro", "the", "for", "and", "with", "naujas", "nauja", "nauji", "naudotas",
+              "naudota", "pigiai", "pigu", "pigus", "pirkti", "parduodu", "ieskau", "kaina", "auto", "alyva"}
+
+
+def must_stems(text):
+    if not text or re.search(r"[а-яё]", text, re.I):
+        return []
+    stems = []
+    for w in re.findall(r"[a-ząčęėįšųūž]+", text.lower().translate(ACCENTS)):
+        if len(w) >= 3 and w not in STOP_WORDS:
+            # short words are names, whole ("pixel" is not "pixels"); long ones lose their ending
+            stems.append(w + "$" if len(w) <= 5 else w[:len(w) - 3])
+    return stems
+
+
+def has_words(title, stems):
+    t = (title or "").lower().translate(ACCENTS)
+    return all(re.search(r"(?<![a-z])" + (re.escape(s[:-1]) + r"(?![a-z])" if s.endswith("$") else re.escape(s)), t)
+               for s in stems)

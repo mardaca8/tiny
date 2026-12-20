@@ -206,6 +206,11 @@ async def answer(browser, text, settings, use_model=True, progress=None, only=No
             r["items"] = [it for it in r["items"] if query.has_codes(it["title"], codes)]
     for r in results:
         r["items"] = [it for it in r["items"] if not query.accessory(it["title"], text)]
+    stems = query.must_stems(text)
+    if stems and any(query.has_words(it["title"], stems) for r in results for it in r["items"]):
+        # Only when something has every word: Lithuanian written without its letters may not match.
+        for r in results:
+            r["items"] = [it for it in r["items"] if query.has_words(it["title"], stems)]
     if use_model and settings.get("filter_with_model", True):
         everything = [it for r in results for it in r["items"]]
         if everything:
