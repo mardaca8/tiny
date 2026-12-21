@@ -7,6 +7,8 @@ import unicodedata
 
 import requests
 
+import geo
+
 OLLAMA_URL = (os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen3.5:4b"
 KINDS = ("trikojis", "reidas", "nezymetas", "gone")
@@ -22,7 +24,7 @@ kind:
 Jei įrašas nėra apie vieną iš šių, grąžink tuščią sąrašą reports. Tušti yra: kamščiai („pusė Lietuvos suvažiuoja į Akropolį"), avarijos ir apgadinti automobiliai, net jei minima policija („užkabino BMW ir pasišalino, policijoje įvykis užregistruotas"), kliūtys kelyje („vilkikas įkalnėje"), juokai ir senos nuotraukos („95m gariunai"), klausimai ir straipsniai apie KET ar baudas, reklama, rasti daiktai.
 {hint}
 
-street: gatvės pavadinimas oficialia forma, pvz. „Ukmergės g.", „Gedimino pr.", „Geležinio Vilko g.", „Vakarinis aplinkkelis", „A1". Vairuotojai dažnai rašo tik pavadinimą be „g.", pvz. „Savanorių" = „Savanorių pr.", „Ukmergės" = „Ukmergės g.". Vairuotojai dažnai rašo be lietuviškų raidžių: atstatyk jas, pvz. „Eisiskiu pl" = „Eišiškių pl.", „Zirmunu" = „Žirmūnų g.". Tuščia, jei nėra.
+street: gatvės pavadinimas oficialia forma, pvz. „Ukmergės g.", „Gedimino pr.", „Geležinio Vilko g.", „Vakarinis aplinkkelis", „A1". Vairuotojai dažnai rašo tik pavadinimą be „g.", pvz. „Savanorių" = „Savanorių pr.", „Ukmergės" = „Ukmergės g.". Vairuotojai dažnai rašo be lietuviškų raidžių: atstatyk jas, pvz. „Eisiskiu pl" = „Eišiškių pl.", „Zirmunu" = „Žirmūnų g.". Gatvė gali būti vietininku: „Narbute" = „T. Narbuto g.", „Savanoriuose" = „Savanorių pr.", „Ozo gatvėj" = „Ozo g.". Tuščia, jei nėra.
 cross_street: kita sankryžos gatvė ta pačia forma, jei vieta yra sankryža, pvz. „prie Ozo ir Ukmergės" → street „Ozo g.", cross_street „Ukmergės g.". Kitaip tuščia.
 landmark: orientyras, jei paminėtas (prekybos centras, degalinė, tiltas, žiedas, mikrorajonas), pvz. „Akropolis", „Maxima", „Žirmūnų tiltas". Kitaip tuščia.
 city: miestas ar gyvenvietė, tik jei įraše aiškiai pasakyta, kad tai kitas miestas (pvz. „Trakuose", „Kaune"); kitaip „Vilnius". „Ukmergės", „Kalvarijų", „Savanorių", „Ozo" ir panašūs yra Vilniaus gatvės, ne miestai.
@@ -121,6 +123,9 @@ def extract(text):
     clean = []
     for rep in reports:
         rep = {k: str(rep.get(k) or "").strip() for k in SCHEMA["properties"]["reports"]["items"]["properties"]}
+        if rep["kind"] in KINDS and not (rep["street"] or rep["landmark"]):
+            # A report whose place the model missed, e.g. "Narbute nežymėta" (on Narbuto street).
+            rep["street"] = geo.guess_street(text)
         if rep["kind"] not in KINDS or not (rep["street"] or rep["landmark"]):
             continue
         # The words in the post overrule the model's choice of kind when they point one way.

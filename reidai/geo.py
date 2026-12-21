@@ -9,6 +9,7 @@ import math
 import os
 import re
 import threading
+import unicodedata
 import time
 
 import requests
@@ -67,7 +68,8 @@ def load_index():
             streets.setdefault(key, []).extend(ways)
             by_stem.setdefault(key[0], []).extend(ways)
         places = [(name, name.lower(), lat, lon) for name, lat, lon in data["places"]]
-        _index.update(streets=streets, by_stem=by_stem, places=places, bbox=tuple(data["bbox"]))
+        _index.update(streets=streets, by_stem=by_stem, places=places, bbox=tuple(data["bbox"]),
+                      names=sorted(data["streets"]))
     return _index
 
 
@@ -79,8 +81,71 @@ def street_ways(name):
     """The ways of a street: exact name with its type first ("Laisvės pr."), else any type ("Laisvės ...")."""
     idx = load_index()
     key = normalize(name)
-    return idx["streets"].get(key) or idx["by_stem"].get(key[0]) or []
+    ways = idx["streets"].get(key) or idx["by_stem"].get(key[0])
+    if ways or not key[0]:
+        return ways or []
+    # "Narbuto g." for "T. Narbuto g.": the name without its initials, if only one street has it.
+    hits = {stem for stem in idx["by_stem"] if stem.endswith(" " + key[0]) and re.fullmatch(r"(\w\. )+", stem[: -len(key[0])])}
+    return idx["by_stem"][hits.pop()] if len(hits) == 1 else []
 
+
+def fold(text):
+    """Lower case without Lithuanian letters: "Narbutė" -> "narbute"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+# After these words a noun is a landmark, not a street: "prie tilto" is "by the bridge".
+PREPOSITIONS = {"prie", "uz", "ties", "link", "nuo", "iki", "pries", "po", "pro", "is", "i", "ant", "per"}
+# Type words in some case form: "prospekte" says the street is a "pr.".
+TYPE_WORDS = {"gatv": "g.", "prospekt": "pr.", "plent": "pl.", "alej": "al.", "kel": "kel."}
+
+
+def guess_street(text):
+    """The street a post names in some case form ("Narbute" -> "T. Narbuto g.", "Savanoriuose" ->
+    "Savanorių pr.", "Geležinio Vilko" -> "Geležinio Vilko g."), or "" if nothing matches one street.
+    For posts where the model saw a report but did not name the place."""
+    idx = load_index()
+    words = re.findall(r"[^\W\d_]+", fold(text))
+    streets = {}  # folded stem -> names
+    for name in idx["names"]:
+        stem = normalize(name)[0]
+        if stem:
+            streets.setdefault(fold(stem), set()).add(name)
+
+    def pick(names, after):
+        """Of one street's names, the one whose type the next word gives, else a "g.", else any."""
+        want = next((t for w, t in TYPE_WORDS.items() if after.startswith(w)), None)
+        return min(names, key=lambda n: (normalize(n)[1] != want, normalize(n)[1] != "g.", n))
+
+    # Names of two or more words, written out ("geležinio vilko").
+    joined = " ".join(words)
+    for stem in sorted((s for s in streets if " " in s and "." not in s), key=len, reverse=True):
+        m = re.search(r"\b" + re.escape(stem[:-1]), joined)
+        if m:
+            rest = joined[m.end():].split(" ")
+            return pick(streets[stem], rest[1] if len(rest) > 1 else "")
+    # One word in some case form: compare its start with the last word of each street.
+    by_last = {}
+    for stem, names in streets.items():
+        by_last.setdefault(stem.split(" ")[-1], set()).add(stem)
+    for i, word in enumerate(words):
+        if len(word) < 5 or (i and words[i - 1] in PREPOSITIONS):
+            continue
+        after = words[i + 1] if i + 1 < len(words) else ""
+        for cut in range(0, 4):  # Lithuanian case endings are up to 3 letters
+            part = word[: len(word) - cut]
+            if len(part) < 5:
+                break
+            stems = {st for last, sts in by_last.items() if last.startswith(part) and len(last) - len(part) <= 3 for st in sts}
+            if not stems:
+                continue
+            plain = {st for st in stems if " " not in st}  # "ukmerges" over "senoji ukmerges"
+            initials = {st for st in stems if re.fullmatch(r"(\w\. )+\w+", st)}  # "t. narbuto"
+            for group in (stems, plain, initials):
+                if len(group) == 1:
+                    return pick(streets[group.pop()], after)
+            break
+    return ""
 
 def _seg_point(p, a, b):
     """The point of segment a-b nearest to p, in a local flat projection (fine over a few km)."""
