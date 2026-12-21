@@ -71,12 +71,20 @@ NAMES = {"trikojis": "trikojis (greičio matuoklis)", "reidas": "reidas (policij
          "gone": "jau nebėra"}
 # Reports are a line or two; ads, articles and stories are longer.
 MAX_LEN = 300
+# Questions ("kas žino kur yra kameros?", "ar kas matė...?") are not reports.
+QUESTION = re.compile(r"\b(kas zino|ar kas|gal kas|ar zinot|kas zinot|ar galima|kodel)\b[^?]*\?")
 # A short post with a time of day ("Eisiskiu pl link oro uosto 10:33") is a report even with no keyword.
 STAMPED = re.compile(r"\b\d{1,2}[:.]\d{2}\b")
 
 
 def fold(text):
     return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+def is_question(text):
+    """"Kas žino, kur yra kameros...?": asks where cameras are, reports none."""
+    low = fold(text)
+    return low.rstrip(" !.)😊🙂").endswith("?") or bool(QUESTION.search(low))
 
 
 def keyword_kinds(text):
@@ -87,7 +95,7 @@ def keyword_kinds(text):
 
 def extract(text):
     """[{kind, street, cross_street, landmark, city, direction}] mentioned in the post."""
-    if len(text) > MAX_LEN:
+    if len(text) > MAX_LEN or is_question(text):
         return []
     found = keyword_kinds(text)
     stamped = len(text) <= 80 and STAMPED.search(text)
