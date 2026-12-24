@@ -12,7 +12,7 @@
    Добавь бота в чат.
 2. `cp .env.example .env` и заполни `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `VNC_PASSWORD`.
    Необязательно: `GEMINI_API_KEY` (ключ из [AI Studio](https://aistudio.google.com/apikey)). Тогда посты
-   читает Gemini, а локальная модель Ollama — только если Gemini недоступен или кончился лимит. На бесплатном
+   читает Gemini, по очереди до шести моделей, а локальная модель Ollama — только если не ответила ни одна. На бесплатном
    тарифе Google использует тексты запросов для улучшения своих продуктов.
 3. В `settings.yaml` укажи `group_url` — адрес группы.
 4. `docker compose up -d --build`

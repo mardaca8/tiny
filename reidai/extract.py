@@ -5,7 +5,6 @@ import functools
 import json
 import os
 import re
-import time
 import unicodedata
 
 import requests
@@ -16,10 +15,12 @@ OLLAMA_URL = (os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen3.5:4b"
 # Without a key every post is read by the Ollama model.
 GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-helium"
+# Asked in this order until one answers. Each has a daily limit of its own (free tier: 20 requests, the
+# Lite ones 500), and they are not all overloaded at once.
+GEMINI_MODELS = [m.strip() for m in (os.environ.get("GEMINI_MODELS") or
+                 "gemini-helium,gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,"
+                 "gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",") if m.strip()]
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-# Seconds to wait before asking again when Gemini is overloaded, which passes quickly (not at a limit: 429).
-GEMINI_RETRY_WAITS = (5, 15)
 KINDS = ("trikojis", "reidas", "nezymetas", "gone")
 
 PROMPT = """Tu skaitai Facebook grupės „Reidas" įrašą. Grupėje vairuotojai praneša, kur stovi greičio matuokliai, policijos reidai ir kur važinėja nežymėti policijos automobiliai.
@@ -114,26 +115,22 @@ def parse(answer):
 
 
 # Remembers answers: a post is read again when a later step fails (e.g. saving the reports),
-# and the free tier allows only 20 requests a day.
+# and the free tier allows few requests a day.
 @functools.lru_cache(maxsize=64)
-def ask_gemini(prompt):
-    for wait in (*GEMINI_RETRY_WAITS, None):
-        r = requests.post(
-            f"{GEMINI_URL}/{GEMINI_MODEL}:generateContent",
-            headers={"x-goog-api-key": GEMINI_API_KEY},
-            json={
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "responseMimeType": "application/json",
-                    "responseJsonSchema": SCHEMA,
-                    "thinkingConfig": {"thinkingLevel": "low"},
-                },
+def ask_gemini(model, prompt):
+    r = requests.post(
+        f"{GEMINI_URL}/{model}:generateContent",
+        headers={"x-goog-api-key": GEMINI_API_KEY},
+        json={
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": SCHEMA,
+                "thinkingConfig": {"thinkingLevel": "low"},
             },
-            timeout=(10, 60),
-        )
-        if r.status_code != 503 or wait is None:
-            break
-        time.sleep(wait)
+        },
+        timeout=(10, 60),
+    )
     if not r.ok:
         try:
             message = r.json()["error"]["message"]
@@ -168,15 +165,17 @@ def ask_ollama(prompt):
 
 
 def read(prompt):
-    """The reports the model finds: Gemini's, or the local model's if Gemini fails for any reason."""
-    if GEMINI_API_KEY:
+    """The reports the model finds: the first Gemini model's that answers, or the local model's if none does."""
+    for model in GEMINI_MODELS if GEMINI_API_KEY else ():
         try:
-            reports = parse(ask_gemini(prompt))
-            print(f"  read by {GEMINI_MODEL}", flush=True)
+            reports = parse(ask_gemini(model, prompt))
+            print(f"  read by {model}", flush=True)
             return reports
         except (requests.RequestException, ValueError) as e:
-            print(f"warning: Gemini failed ({e}), using {OLLAMA_MODEL}", flush=True)
-    return json.loads(ask_ollama(prompt)).get("reports") or []
+            print(f"warning: {model} failed ({e})", flush=True)
+    reports = json.loads(ask_ollama(prompt)).get("reports") or []
+    print(f"  read by {OLLAMA_MODEL}", flush=True)
+    return reports
 
 
 def extract(text):

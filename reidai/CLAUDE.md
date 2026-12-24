@@ -13,8 +13,9 @@ How it works
   the Facebook login is done once by hand; the profile lives in /data/profile.
   The group is reloaded every ~4 minutes, sorted chronologically. Posts already in the group
   on the very first run are stored as read and never mapped.
-- extract.py: Gemini (gemini-helium, free tier: 20 requests a day; 0-4 are needed) or, as a fallback,
-  Ollama; structured output -> [{kind, street, cross_street, landmark, city, direction}].
+- extract.py: the Gemini models of GEMINI_MODELS in order, gemini-helium first (free tier: 20 requests
+  a day each, Lite ones 500; 0-4 are needed), then Ollama if none answers;
+  structured output -> [{kind, street, cross_street, landmark, city, direction}].
   Kinds: trikojis (mobile speed radar, a point), reidas (police stopping cars for documents and
   sobriety, a point), nezymetas (unmarked police car, drawn as a line along the street it was seen
   on: geo.street_line), gone. Each entry of the list under the map links to its post.
