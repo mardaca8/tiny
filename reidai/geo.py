@@ -315,4 +315,12 @@ def geocode(rep):
         point = _nominatim_cached(name, wide=True) if name else None
         if point:
             return (*point, 0)
+    # Two landmarks in one ("Pilaitės Outlet ir Pupa", "Pavilnys, Baltic Petroleum"): the place is near
+    # either. One of a unique name goes first: a chain's name alone finds just any of its shops.
+    parts = [p.strip() for p in re.split(r"[,;/]|\s(?:ir|bei)\s", landmark) if p.strip()]
+    if len(parts) > 1:
+        for part in sorted(parts, key=lambda p: not (in_city and unique_place(p))):
+            point = geocode({**rep, "street": "", "cross_street": "", "landmark": part})
+            if point:
+                return (*point[:2], 0)
     return None

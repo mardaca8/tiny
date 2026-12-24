@@ -5,6 +5,7 @@ import functools
 import json
 import os
 import re
+import time
 import unicodedata
 
 import requests
@@ -17,6 +18,8 @@ OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen3.5:4b"
 GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-helium"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+# Seconds to wait before asking again when Gemini is overloaded, which passes quickly (not at a limit: 429).
+GEMINI_RETRY_WAITS = (5, 15)
 KINDS = ("trikojis", "reidas", "nezymetas", "gone")
 
 PROMPT = """Tu skaitai Facebook grupės „Reidas" įrašą. Grupėje vairuotojai praneša, kur stovi greičio matuokliai, policijos reidai ir kur važinėja nežymėti policijos automobiliai.
@@ -114,19 +117,23 @@ def parse(answer):
 # and the free tier allows only 20 requests a day.
 @functools.lru_cache(maxsize=64)
 def ask_gemini(prompt):
-    r = requests.post(
-        f"{GEMINI_URL}/{GEMINI_MODEL}:generateContent",
-        headers={"x-goog-api-key": GEMINI_API_KEY},
-        json={
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "responseJsonSchema": SCHEMA,
-                "thinkingConfig": {"thinkingLevel": "low"},
+    for wait in (*GEMINI_RETRY_WAITS, None):
+        r = requests.post(
+            f"{GEMINI_URL}/{GEMINI_MODEL}:generateContent",
+            headers={"x-goog-api-key": GEMINI_API_KEY},
+            json={
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "responseJsonSchema": SCHEMA,
+                    "thinkingConfig": {"thinkingLevel": "low"},
+                },
             },
-        },
-        timeout=(10, 60),
-    )
+            timeout=(10, 60),
+        )
+        if r.status_code != 503 or wait is None:
+            break
+        time.sleep(wait)
     if not r.ok:
         try:
             message = r.json()["error"]["message"]
