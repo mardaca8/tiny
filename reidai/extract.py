@@ -1,5 +1,7 @@
-"""Read a group post with the local Ollama model and pull out the places it reports."""
+"""Read a group post with Gemini, or with the local Ollama model when Gemini is not available,
+and pull out the places it reports."""
 
+import functools
 import json
 import os
 import re
@@ -11,6 +13,10 @@ import geo
 
 OLLAMA_URL = (os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen3.5:4b"
+# Without a key every post is read by the Ollama model.
+GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-helium"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 KINDS = ("trikojis", "reidas", "nezymetas", "gone")
 
 PROMPT = """Tu skaitai Facebook grupės „Reidas" įrašą. Grupėje vairuotojai praneša, kur stovi greičio matuokliai, policijos reidai ir kur važinėja nežymėti policijos automobiliai.
@@ -95,6 +101,77 @@ def keyword_kinds(text):
     return {kind for kind, pattern in KEYWORDS.items() if re.search(pattern, low)}
 
 
+def parse(answer):
+    """The reports in Gemini's JSON answer; ValueError if it does not follow SCHEMA."""
+    data = json.loads(answer)
+    reports = data.get("reports") if isinstance(data, dict) else None
+    if not isinstance(reports, list) or not all(isinstance(r, dict) for r in reports):
+        raise ValueError("the answer does not follow the schema")
+    return reports
+
+
+# Remembers answers: a post is read again when a later step fails (e.g. saving the reports),
+# and the free tier allows only 20 requests a day.
+@functools.lru_cache(maxsize=64)
+def ask_gemini(prompt):
+    r = requests.post(
+        f"{GEMINI_URL}/{GEMINI_MODEL}:generateContent",
+        headers={"x-goog-api-key": GEMINI_API_KEY},
+        json={
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": SCHEMA,
+                "thinkingConfig": {"thinkingLevel": "low"},
+            },
+        },
+        timeout=(10, 60),
+    )
+    if not r.ok:
+        try:
+            message = r.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            message = r.reason
+        raise ValueError(f"HTTP {r.status_code}: {str(message)[:200]}")
+    try:
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        answer = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise ValueError("no answer (blocked or cut off)") from None
+    parse(answer)  # a broken answer is an error here, so it is not remembered
+    return answer
+
+
+def ask_ollama(prompt):
+    r = requests.post(
+        f"{OLLAMA_URL}/api/chat",
+        json={
+            "model": OLLAMA_MODEL,
+            "messages": [{"role": "user", "content": prompt}],
+            "format": SCHEMA,
+            "stream": False,
+            "think": False,
+            "options": {"temperature": 0},
+            "keep_alive": "30m",
+        },
+        timeout=600,  # CPU-only machines are slow, especially on the first call that loads the model
+    )
+    r.raise_for_status()
+    return r.json()["message"]["content"]
+
+
+def read(prompt):
+    """The reports the model finds: Gemini's, or the local model's if Gemini fails for any reason."""
+    if GEMINI_API_KEY:
+        try:
+            reports = parse(ask_gemini(prompt))
+            print(f"  read by {GEMINI_MODEL}", flush=True)
+            return reports
+        except (requests.RequestException, ValueError) as e:
+            print(f"warning: Gemini failed ({e}), using {OLLAMA_MODEL}", flush=True)
+    return json.loads(ask_ollama(prompt)).get("reports") or []
+
+
 def extract(text):
     """[{kind, street, cross_street, landmark, city, direction}] mentioned in the post."""
     if len(text) > MAX_LEN or is_question(text):
@@ -105,21 +182,7 @@ def extract(text):
         return []
     marks = found - {"gone"}
     hint = f"Įraše rasti žodžiai, rodantys: {', '.join(NAMES[k] for k in sorted(found))}.\n" if found else ""
-    r = requests.post(
-        f"{OLLAMA_URL}/api/chat",
-        json={
-            "model": OLLAMA_MODEL,
-            "messages": [{"role": "user", "content": PROMPT.format(text=text[:3000], hint=hint)}],
-            "format": SCHEMA,
-            "stream": False,
-            "think": False,
-            "options": {"temperature": 0},
-            "keep_alive": "30m",
-        },
-        timeout=600,  # CPU-only machines are slow, especially on the first call that loads the model
-    )
-    r.raise_for_status()
-    reports = json.loads(r.json()["message"]["content"]).get("reports") or []
+    reports = read(PROMPT.format(text=text[:3000], hint=hint))
     clean = []
     for rep in reports:
         rep = {k: str(rep.get(k) or "").strip() for k in SCHEMA["properties"]["reports"]["items"]["properties"]}

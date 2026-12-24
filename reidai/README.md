@@ -11,6 +11,9 @@
 1. Новый бот у @BotFather (токен benz нельзя: два процесса не могут читать один бот).
    Добавь бота в чат.
 2. `cp .env.example .env` и заполни `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `VNC_PASSWORD`.
+   Необязательно: `GEMINI_API_KEY` (ключ из [AI Studio](https://aistudio.google.com/apikey)). Тогда посты
+   читает Gemini, а локальная модель Ollama — только если Gemini недоступен или кончился лимит. На бесплатном
+   тарифе Google использует тексты запросов для улучшения своих продуктов.
 3. В `settings.yaml` укажи `group_url` — адрес группы.
 4. `docker compose up -d --build`
    Первый старт: скачивается модель Ollama (~3–4 ГБ) и карта улиц Литвы (225 МБ → 3 МБ индекс).

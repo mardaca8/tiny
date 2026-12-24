@@ -2,7 +2,8 @@ Idea
 
 A Chromium browser runs in a container on the OptiPlex, logged in to Facebook, and watches the
 group "Reidas", where drivers post where speed cameras (radars) and police checks are.
-A local Ollama model on the same machine reads every new post and pulls out the places.
+Gemini (GEMINI_API_KEY in .env) reads the new posts that use report words and pulls out the places;
+when it fails (network, limit, broken answer) the local Ollama model on the same machine reads the post.
 The service keeps the reports of the last 12 hours. On request in a Telegram chat (/reidai)
 it sends a map picture with the radar and police points.
 
@@ -12,7 +13,8 @@ How it works
   the Facebook login is done once by hand; the profile lives in /data/profile.
   The group is reloaded every ~4 minutes, sorted chronologically. Posts already in the group
   on the very first run are stored as read and never mapped.
-- extract.py: Ollama structured output -> [{kind, street, cross_street, landmark, city, direction}].
+- extract.py: Gemini (gemini-helium, free tier: 20 requests a day; 0-4 are needed) or, as a fallback,
+  Ollama; structured output -> [{kind, street, cross_street, landmark, city, direction}].
   Kinds: trikojis (mobile speed radar, a point), reidas (police stopping cars for documents and
   sobriety, a point), nezymetas (unmarked police car, drawn as a line along the street it was seen
   on: geo.street_line), gone. Each entry of the list under the map links to its post.

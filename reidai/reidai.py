@@ -3,7 +3,8 @@ sent to Telegram on request.
 
 Three threads:
   scraper  reloads the group in Chromium every few minutes and stores new posts (fb.py)
-  worker   reads each new post with the local Ollama model and puts its places on the map (extract.py, geo.py)
+  worker   reads each new post with Gemini, or the local Ollama model if Gemini fails, and puts its
+           places on the map (extract.py, geo.py)
   bot      answers /reidai in the Telegram chat with a map of the last 12 hours (mapimg.py)
 
 Usage:
@@ -252,7 +253,12 @@ def scraper(settings):
 
 
 def run(settings, browser=True):
-    extract.ensure_model()
+    try:
+        extract.ensure_model()
+    except requests.RequestException as e:
+        if not extract.GEMINI_API_KEY:
+            raise
+        print(f"warning: Ollama is not available ({e}), posts Gemini cannot read will wait for it", flush=True)
     threads = [threading.Thread(target=worker, args=(settings,), name="worker", daemon=True),
                threading.Thread(target=bot, args=(settings,), name="bot", daemon=True)]
     if browser:
