@@ -8,14 +8,15 @@ How it works
 
 - shmotki.py: Telegram bot (its own token), reads plain messages in TELEGRAM_THREAD_ID only and answers
   as a reply there: a status message that is edited into the answer. Bot texts are in Russian.
-- query.py: Ollama (the host's, shared with reidai) turns the question into {query in Lithuanian,
-  min/max price, shops, wish}, then picks the results that match the wish.
+- query.py: the Gemini models of GEMINI_MODELS in order (GEMINI_API_KEY in .env; free tier: 500 requests a day
+  each, a question takes two), then Ollama (the host's, shared with reidai) if none answers, turn the question
+  into {query in Lithuanian, min/max price, shops, wish}, then picks the results that match the wish.
 - shops.py: one persistent Chromium (async Playwright), a reused tab per shop, all shops at once.
   Cards are found generically: links matching the shop's item pattern, each grown to the largest block
   linking to no other item; the shop's parser reads title/price/extra from its lines. kainos.lt is read
   from its schema.org ItemList instead. Price ranges go into the search address and are checked again.
 - With SURFSHARK_USER/SURFSHARK_PASS set, the whole browser (every shop, Facebook too) goes through
-  Surfshark's Vilnius HTTPS proxy, the same server as benz (shops.PROXY_SERVER). Ollama and Telegram do not.
+  Surfshark's Vilnius HTTPS proxy, the same server as benz (shops.PROXY_SERVER). Gemini, Ollama and Telegram do not.
 - /elektronika (settings.yaml commands:) searches only anodas, rcl, lemona, evita. Their cards are found by a
   CSS selector ("css:..." in SHOPS) instead of an item link pattern; rcl.lt first shows product groups, so
   PREPARE opens its biggest subgroup. A shop with no results is searched again without the query's last word.

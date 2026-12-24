@@ -21,7 +21,9 @@ Telegram-группы. Ответ приходит туда же.
 2. Добавь бота в группу.
 3. `cp .env.example .env`, заполни `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (тот же, что у reidai),
    `VNC_PASSWORD`. Для прокси Surfshark — `SURFSHARK_USER` и `SURFSHARK_PASS` из benz/.env
-   (без них браузер ходит напрямую).
+   (без них браузер ходит напрямую). Необязательно: `GEMINI_API_KEY` (можно тот же, что у reidai) — тогда
+   вопросы читает Gemini, а локальная модель Ollama — только если Gemini не ответил. На бесплатном тарифе
+   Google использует тексты запросов для улучшения своих продуктов.
 4. `docker compose up -d --build`
 5. Узнай номер темы: напиши что-нибудь в теме Shmotki и посмотри `docker compose logs shmotki` —
    там строка `ignored a message in chat ..., topic 12`. Впиши `TELEGRAM_THREAD_ID=12` в `.env`

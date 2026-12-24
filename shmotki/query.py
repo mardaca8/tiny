@@ -1,5 +1,5 @@
-"""The local Ollama model: turns a question from the chat into a search, and drops results that do not
-match what was asked."""
+"""The model (Gemini, or the local Ollama one when Gemini does not answer): turns a question from the chat
+into a search, and drops results that do not match what was asked."""
 
 import json
 import os
@@ -9,6 +9,13 @@ import requests
 
 OLLAMA_URL = (os.environ.get("OLLAMA_URL") or "http://localhost:11434").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "qwen3.5:4b"
+# Without a key the Ollama model answers everything.
+GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+# Asked in this order until one answers. A question takes two requests; the free tier allows 500 a day for
+# each of these models (shared with reidai when the key is of the same Google project).
+GEMINI_MODELS = [m.strip() for m in (os.environ.get("GEMINI_MODELS") or
+                 "gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",") if m.strip()]
 SHOP_KEYS = ["fb", "skelbiu", "vinted", "kaina24", "kainos"]
 
 PARSE_PROMPT = """Пользователь ищет вещь на литовских сайтах объявлений и сравнения цен (Facebook Marketplace, skelbiu.lt, vinted.lt, kaina24.lt, kainos.lt). Его сообщение ниже. Верни JSON по схеме, поля по порядку.
@@ -75,7 +82,38 @@ FILTER_SCHEMA = {
 }
 
 
-def chat(prompt, schema, timeout=600):
+def ask_gemini(model, prompt, schema):
+    r = requests.post(
+        f"{GEMINI_URL}/{model}:generateContent",
+        headers={"x-goog-api-key": GEMINI_API_KEY},
+        json={
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": schema,
+                "thinkingConfig": {"thinkingLevel": "low"},
+            },
+        },
+        timeout=(10, 30),  # somebody waits for the answer in the chat
+    )
+    if not r.ok:
+        try:
+            message = r.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            message = r.reason
+        raise ValueError(f"HTTP {r.status_code}: {str(message)[:200]}")
+    try:
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        answer = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise ValueError("no answer (blocked or cut off)") from None
+    out = json.loads(answer)
+    if not isinstance(out, dict) or any(k not in out for k in schema["required"]):
+        raise ValueError("the answer does not follow the schema")
+    return out
+
+
+def ask_ollama(prompt, schema):
     r = requests.post(
         f"{OLLAMA_URL}/api/chat",
         json={
@@ -87,10 +125,24 @@ def chat(prompt, schema, timeout=600):
             "options": {"temperature": 0},
             "keep_alive": "30m",
         },
-        timeout=timeout,  # CPU-only machines are slow, especially on the first call that loads the model
+        timeout=600,  # CPU-only machines are slow, especially on the first call that loads the model
     )
     r.raise_for_status()
     return json.loads(r.json()["message"]["content"])
+
+
+def chat(prompt, schema):
+    """The answer of the first Gemini model that gives one, or the local model's if none does."""
+    for model in GEMINI_MODELS if GEMINI_API_KEY else ():
+        try:
+            out = ask_gemini(model, prompt, schema)
+            print(f"answered by {model}", flush=True)
+            return out
+        except (requests.RequestException, ValueError) as e:
+            print(f"warning: {model} failed ({e})", flush=True)
+    out = ask_ollama(prompt, schema)
+    print(f"answered by {OLLAMA_MODEL}", flush=True)
+    return out
 
 
 def parse(text, context=""):

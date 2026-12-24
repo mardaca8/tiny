@@ -1,14 +1,14 @@
 """Search Facebook Marketplace, skelbiu.lt, vinted.lt, kaina24.lt and kainos.lt for things asked about in
 one topic of a Telegram group, and answer there.
 
-A message in the topic, e.g. "зимняя куртка мужская L до 60", is read by the local Ollama model into a
-Lithuanian search and a price range (query.py); every shop is searched at once in one Chromium, a tab per
-shop (shops.py); the model drops results that are not what was asked; the rest are sent back as a reply.
+A message in the topic, e.g. "зимняя куртка мужская L до 60", is read by the model (Gemini, else the local
+Ollama one) into a Lithuanian search and a price range (query.py); every shop is searched at once in one
+Chromium, a tab per shop (shops.py); the model drops results that are not what was asked; the rest are sent back as a reply.
 
 Usage:
   python shmotki.py                              # the Telegram bot
   python shmotki.py --ask "зимняя куртка до 60"  # one search, printed here instead of sent
-  python shmotki.py --ask "..." --no-model       # without Ollama: the text is the search as it is
+  python shmotki.py --ask "..." --no-model       # without a model: the text is the search as it is
 """
 
 import argparse
@@ -348,7 +348,12 @@ def main():
     args = p.parse_args()
     settings = load_settings(args.settings)
     if not args.no_model:
-        query.ensure_model()
+        try:
+            query.ensure_model()
+        except requests.RequestException as e:
+            if not query.GEMINI_API_KEY:
+                raise
+            print(f"warning: Ollama is not available ({e}), only Gemini answers", flush=True)
 
     if args.ask:
         async def one():
